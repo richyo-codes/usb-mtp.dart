@@ -13,8 +13,14 @@ Status:
 - Linux MTP: detects existing GVFS mounts and can trigger `gio mount` via `openDevice`
 - `example/` app included for manual device discovery and file-browsing tests
 
+Platform status:
+- Linux: implemented and tested most thoroughly
+- Android: implemented, basic compile/runtime validation only
+- Windows: implemented, compile/runtime validation still pending
+- Example app: implemented and used for manual UI testing
+
 Designed usage:
-- app code provides filters (for example Garmin VID/PID)
+- app code provides filters (for example a phone VID/PID or product name pattern)
 - package stays vendor-agnostic within USB MTP devices
 
 Example app:
