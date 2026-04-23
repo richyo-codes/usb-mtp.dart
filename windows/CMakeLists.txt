@@ -13,8 +13,8 @@ list(APPEND PLUGIN_SOURCES
 )
 
 add_library(${PLUGIN_NAME} SHARED
-  "include/usb_mtp_client/usb_sync_c_api.h"
-  "usb_sync_c_api.cpp"
+  "include/usb_mtp_client/usb_mtp_client_c_api.h"
+  "usb_mtp_client_c_api.cpp"
   ${PLUGIN_SOURCES}
 )
 
