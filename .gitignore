@@ -3,3 +3,12 @@
 .flutter-plugins-dependencies
 .packages
 build/
+
+# Generated files
+generated_plugin_registrant.dart
+generated_plugin_registrant.h
+generated_plugin_registrant.cc
+generated_plugins.cmake
+GeneratedPluginRegistrant.swift
+windows/flutter/generated_plugin_registrant.cc
+windows/flutter/generated_plugins.cmake
