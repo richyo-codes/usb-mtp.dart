@@ -384,6 +384,30 @@ std::string Pad4Hex(int value) {
   return stream.str();
 }
 
+void DebugLog(const std::string& message) {
+  g_printerr("[usb_mtp_client/linux] %s\n", message.c_str());
+}
+
+std::string DescribeDevice(const UsbDeviceRecord& device) {
+  std::ostringstream stream;
+  stream << "id=" << device.id << " vid=" << Pad4Hex(device.vendor_id)
+         << " pid=" << Pad4Hex(device.product_id)
+         << " serial=" << (device.serial_number.empty() ? "<none>" : device.serial_number)
+         << " bus=" << device.bus_num << " dev=" << device.dev_num;
+  return stream.str();
+}
+
+std::string JoinArgs(const std::vector<std::string>& args) {
+  std::ostringstream stream;
+  for (size_t i = 0; i < args.size(); i++) {
+    if (i > 0) {
+      stream << ' ';
+    }
+    stream << args[i];
+  }
+  return stream.str();
+}
+
 std::filesystem::path GvfsMountRoot() {
   return std::filesystem::path("/run/user") /
          std::to_string(static_cast<uint64_t>(getuid())) / "gvfs";
@@ -393,6 +417,8 @@ std::optional<std::filesystem::path> FindMtpMountPath(const UsbDeviceRecord& dev
   const std::filesystem::path root = GvfsMountRoot();
   std::error_code ec;
   if (!std::filesystem::exists(root, ec) || ec) {
+    DebugLog("GVFS root not available for " + DescribeDevice(device) +
+             " root=" + root.string());
     return std::nullopt;
   }
 
@@ -418,6 +444,8 @@ std::optional<std::filesystem::path> FindMtpMountPath(const UsbDeviceRecord& dev
     }
 
     const std::string decoded = UrlDecode(mount_name);
+    DebugLog("Inspecting GVFS mount candidate '" + mount_name + "' decoded='" +
+             decoded + "' for " + DescribeDevice(device));
     bool matched = false;
 
     if (can_match_busdev) {
@@ -456,9 +484,12 @@ std::optional<std::filesystem::path> FindMtpMountPath(const UsbDeviceRecord& dev
     }
 
     if (matched) {
+      DebugLog("Matched GVFS mount path " + entry.path().string() + " for " +
+               DescribeDevice(device));
       return entry.path();
     }
   }
+  DebugLog("No GVFS mount match found for " + DescribeDevice(device));
   return std::nullopt;
 }
 
@@ -469,6 +500,8 @@ bool RunCommand(const std::vector<std::string>& args, std::string* error_out) {
     }
     return false;
   }
+
+  DebugLog("Running command: " + JoinArgs(args));
 
   std::vector<gchar*> argv;
   argv.reserve(args.size() + 1);
@@ -500,6 +533,8 @@ bool RunCommand(const std::vector<std::string>& args, std::string* error_out) {
       *error_out =
           error != nullptr ? error->message : "Failed to start child process.";
     }
+    DebugLog("Failed to spawn command: " + JoinArgs(args) + " error=" +
+             (error_out != nullptr ? *error_out : std::string("unknown")));
     return false;
   }
 
@@ -516,9 +551,12 @@ bool RunCommand(const std::vector<std::string>& args, std::string* error_out) {
         *error_out = "Command exited with a non-zero status.";
       }
     }
+    DebugLog("Command failed: " + JoinArgs(args) + " error=" +
+             (error_out != nullptr ? *error_out : std::string("unknown")));
     return false;
   }
 
+  DebugLog("Command succeeded: " + JoinArgs(args));
   return true;
 }
 
@@ -538,6 +576,7 @@ std::vector<std::string> BuildMtpCandidateUris(const UsbDeviceRecord& device) {
 }
 
 bool TryMountMtpViaGio(const UsbDeviceRecord& device, std::string* error_out) {
+  DebugLog("Attempting MTP mount for " + DescribeDevice(device));
   if (!HasGioCommand()) {
     if (error_out != nullptr) {
       *error_out = "gio executable not found in PATH.";
@@ -551,6 +590,10 @@ bool TryMountMtpViaGio(const UsbDeviceRecord& device, std::string* error_out) {
       *error_out = "Missing USB identifiers needed for MTP mount.";
     }
     return false;
+  }
+
+  for (const auto& uri : uris) {
+    DebugLog("Candidate MTP URI: " + uri);
   }
 
   std::vector<std::string> errors;
@@ -575,6 +618,7 @@ bool TryMountMtpViaGio(const UsbDeviceRecord& device, std::string* error_out) {
   if (device.bus_num > 0 && device.dev_num > 0) {
     const std::string node =
         "/dev/bus/usb/" + Pad3(device.bus_num) + "/" + Pad3(device.dev_num);
+    DebugLog("Candidate USB device node: " + node);
     std::string node_error;
     if (RunCommand({"gio", "mount", "-d", node}, &node_error)) {
       return true;
@@ -592,6 +636,8 @@ bool TryMountMtpViaGio(const UsbDeviceRecord& device, std::string* error_out) {
     }
     *error_out = stream.str();
   }
+  DebugLog("All MTP mount attempts failed for " + DescribeDevice(device) +
+           " error=" + (error_out != nullptr ? *error_out : std::string("unknown")));
   return false;
 }
 
@@ -599,6 +645,8 @@ std::optional<std::filesystem::path> EnsureMtpMountPath(
     const UsbDeviceRecord& device,
     bool allow_mount,
     std::string* error_out) {
+  DebugLog("Ensuring MTP mount path for " + DescribeDevice(device) +
+           " allow_mount=" + std::string(allow_mount ? "true" : "false"));
   if (device.bus_num <= 0 || device.dev_num <= 0) {
     if (error_out != nullptr) {
       *error_out = "Missing USB bus/dev values.";
@@ -608,6 +656,8 @@ std::optional<std::filesystem::path> EnsureMtpMountPath(
 
   auto existing = FindMtpMountPath(device);
   if (existing.has_value()) {
+    DebugLog("Using existing GVFS mount " + existing->string() + " for " +
+             DescribeDevice(device));
     return existing;
   }
   if (!allow_mount) {
@@ -619,13 +669,19 @@ std::optional<std::filesystem::path> EnsureMtpMountPath(
     if (error_out != nullptr) {
       *error_out = mount_error;
     }
+    DebugLog("Mount command path failed for " + DescribeDevice(device) +
+             " error=" + mount_error);
     return std::nullopt;
   }
 
   for (int i = 0; i < 15; i++) {
     g_usleep(200000);
+    DebugLog("Polling GVFS mount path attempt " + std::to_string(i + 1) +
+             "/15 for " + DescribeDevice(device));
     auto mounted = FindMtpMountPath(device);
     if (mounted.has_value()) {
+      DebugLog("GVFS mount appeared at " + mounted->string() + " for " +
+               DescribeDevice(device));
       return mounted;
     }
   }
@@ -633,6 +689,7 @@ std::optional<std::filesystem::path> EnsureMtpMountPath(
   if (error_out != nullptr) {
     *error_out = "MTP mount did not appear in GVFS.";
   }
+  DebugLog("GVFS mount never appeared for " + DescribeDevice(device));
   return std::nullopt;
 }
 
