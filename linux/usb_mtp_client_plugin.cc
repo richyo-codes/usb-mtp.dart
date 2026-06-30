@@ -4,21 +4,25 @@
 #include <gtk/gtk.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <string>
 #include <vector>
+#include <thread>
 
 #include <unistd.h>
 
@@ -57,7 +61,45 @@ struct UsbDeviceRecord {
 };
 
 std::map<std::string, std::filesystem::path> g_sessions;
-uint64_t g_next_session_id = 1;
+std::mutex g_sessions_mutex;
+std::atomic<uint64_t> g_next_session_id{1};
+
+struct AsyncMethodCallResponse {
+  FlMethodCall* method_call;
+  FlMethodResponse* response;
+};
+
+gboolean CompleteAsyncMethodCallResponse(gpointer data) {
+  auto* pending = static_cast<AsyncMethodCallResponse*>(data);
+  fl_method_call_respond(pending->method_call, pending->response, nullptr);
+  g_object_unref(pending->method_call);
+  g_object_unref(pending->response);
+  delete pending;
+  return G_SOURCE_REMOVE;
+}
+
+void RespondMethodCallAsync(FlMethodCall* method_call,
+                            FlMethodResponse* response) {
+  auto* pending = new AsyncMethodCallResponse{
+      FL_METHOD_CALL(g_object_ref(method_call)),
+      FL_METHOD_RESPONSE(g_object_ref(response)),
+  };
+  g_main_context_invoke(nullptr, CompleteAsyncMethodCallResponse, pending);
+}
+
+template <typename WorkFn>
+void RunMethodCallAsync(FlMethodCall* method_call, WorkFn work) {
+  g_object_ref(method_call);
+  std::thread([method_call, work = std::move(work)]() mutable {
+    g_autoptr(FlMethodResponse) response = work();
+    if (response == nullptr) {
+      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          "internal_error", "USB method call failed.", nullptr));
+    }
+    RespondMethodCallAsync(method_call, response);
+    g_object_unref(method_call);
+  }).detach();
+}
 
 std::string ToLower(const std::string& value) {
   std::string output = value;
@@ -840,7 +882,8 @@ FlValue* BuildDeviceList(const DeviceFilter& filter) {
 }
 
 std::string NextSessionId(const std::string& device_id) {
-  return "linux:" + device_id + ":" + std::to_string(g_next_session_id++);
+  return "linux:" + device_id + ":" +
+         std::to_string(g_next_session_id.fetch_add(1));
 }
 
 bool IsPathInsideRoot(const std::filesystem::path& root,
@@ -1010,63 +1053,69 @@ static void usb_sync_plugin_handle_method_call(
     UsbSyncPlugin* /*self*/,
     FlMethodCall* method_call) {
   const gchar* method = fl_method_call_get_name(method_call);
-  g_autoptr(FlMethodResponse) response = nullptr;
 
   if (strcmp(method, "listDevices") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     const DeviceFilter filter = ParseFilter(args);
     g_autoptr(FlValue) result = BuildDeviceList(filter);
-    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+    g_autoptr(FlMethodResponse) response =
+        FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+    fl_method_call_respond(method_call, response, nullptr);
   } else if (strcmp(method, "openDevice") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     const std::string device_id = ParseString(args, "deviceId");
     if (device_id.empty()) {
-      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+      g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
+          fl_method_error_response_new(
           "invalid_args", "Missing required argument: deviceId.", nullptr));
+      fl_method_call_respond(method_call, response, nullptr);
     } else {
-      const std::optional<UsbDeviceRecord> maybe_device = FindDeviceById(device_id);
-      if (!maybe_device.has_value()) {
-        response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-            "not_found", "Requested USB device was not found.", nullptr));
-      } else {
+      RunMethodCallAsync(method_call, [device_id]() -> FlMethodResponse* {
+        const std::optional<UsbDeviceRecord> maybe_device =
+            FindDeviceById(device_id);
+        if (!maybe_device.has_value()) {
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "not_found", "Requested USB device was not found.", nullptr));
+        }
+
         std::filesystem::path session_root;
         std::string mount_error;
         if (maybe_device->transports.count(kTransportMtp) > 0) {
           const auto mount_path =
               EnsureMtpMountPath(*maybe_device, true, &mount_error);
           if (!mount_path.has_value()) {
-            response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+            return FL_METHOD_RESPONSE(fl_method_error_response_new(
                 "mtp_mount_failed", mount_error.c_str(), nullptr));
-          } else {
-            session_root = *mount_path;
           }
+          session_root = *mount_path;
         } else if (maybe_device->is_mounted && !maybe_device->mount_path.empty()) {
           session_root = maybe_device->mount_path;
         } else {
-          response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
               "unsupported_transport",
               "Device is not in a supported mounted mode.", nullptr));
         }
 
-        if (response == nullptr) {
-          std::error_code ec;
-          if (!std::filesystem::exists(session_root, ec) || ec) {
-            response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-                "mount_not_accessible",
-                "Mount path does not exist or is not accessible.", nullptr));
-          } else {
-            const std::string session_id = NextSessionId(maybe_device->id);
-            g_sessions[session_id] = session_root;
-
-            g_autoptr(FlValue) result = fl_value_new_map();
-            fl_value_set_string_take(
-                result, "sessionId", fl_value_new_string(session_id.c_str()));
-            fl_value_set_string_take(
-                result, "deviceId", fl_value_new_string(maybe_device->id.c_str()));
-            response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
-          }
+        std::error_code ec;
+        if (!std::filesystem::exists(session_root, ec) || ec) {
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "mount_not_accessible",
+              "Mount path does not exist or is not accessible.", nullptr));
         }
-      }
+
+        const std::string session_id = NextSessionId(maybe_device->id);
+        {
+          std::scoped_lock lock(g_sessions_mutex);
+          g_sessions[session_id] = session_root;
+        }
+
+        g_autoptr(FlValue) result = fl_value_new_map();
+        fl_value_set_string_take(
+            result, "sessionId", fl_value_new_string(session_id.c_str()));
+        fl_value_set_string_take(
+            result, "deviceId", fl_value_new_string(maybe_device->id.c_str()));
+        return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+      });
     }
   } else if (strcmp(method, "listEntries") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
@@ -1076,100 +1125,126 @@ static void usb_sync_plugin_handle_method_call(
       requested_path = "/";
     }
     if (session_id.empty()) {
-      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+      g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
+          fl_method_error_response_new(
           "invalid_args", "Missing required argument: sessionId.", nullptr));
+      fl_method_call_respond(method_call, response, nullptr);
     } else {
-      const auto session_it = g_sessions.find(session_id);
-      if (session_it == g_sessions.end()) {
-        response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-            "session_not_found", "Session does not exist or is closed.", nullptr));
-      } else {
+      RunMethodCallAsync(method_call, [session_id, requested_path]() -> FlMethodResponse* {
+        std::filesystem::path session_root;
+        {
+          std::scoped_lock lock(g_sessions_mutex);
+          const auto session_it = g_sessions.find(session_id);
+          if (session_it == g_sessions.end()) {
+            return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                "session_not_found", "Session does not exist or is closed.", nullptr));
+          }
+          session_root = session_it->second;
+        }
+
         std::filesystem::path directory_path;
         std::string resolve_error;
-        if (!ResolveSessionPath(session_it->second,
+        if (!ResolveSessionPath(session_root,
                                 requested_path,
                                 &directory_path,
                                 &resolve_error)) {
-          response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
               "invalid_path", resolve_error.c_str(), nullptr));
-        } else {
-          std::error_code ec;
-          if (!std::filesystem::exists(directory_path, ec) || ec) {
-            response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-                "path_not_found", "Requested path does not exist.", nullptr));
-          } else if (!std::filesystem::is_directory(directory_path, ec) || ec) {
-            response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-                "not_directory", "Requested path is not a directory.", nullptr));
-          } else {
-            g_autoptr(FlValue) result =
-                BuildEntriesList(session_it->second, directory_path);
-            response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
-          }
         }
-      }
+
+        std::error_code ec;
+        if (!std::filesystem::exists(directory_path, ec) || ec) {
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "path_not_found", "Requested path does not exist.", nullptr));
+        }
+        if (!std::filesystem::is_directory(directory_path, ec) || ec) {
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "not_directory", "Requested path is not a directory.", nullptr));
+        }
+
+        g_autoptr(FlValue) result = BuildEntriesList(session_root, directory_path);
+        return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+      });
     }
   } else if (strcmp(method, "readBytes") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     const std::string session_id = ParseString(args, "sessionId");
     const std::string requested_path = ParseString(args, "path");
     if (session_id.empty() || requested_path.empty()) {
-      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+      g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
+          fl_method_error_response_new(
           "invalid_args",
           "Missing required arguments: sessionId and path.",
           nullptr));
+      fl_method_call_respond(method_call, response, nullptr);
     } else {
-      const auto session_it = g_sessions.find(session_id);
-      if (session_it == g_sessions.end()) {
-        response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-            "session_not_found", "Session does not exist or is closed.", nullptr));
-      } else {
+      RunMethodCallAsync(method_call, [session_id, requested_path]() -> FlMethodResponse* {
+        std::filesystem::path session_root;
+        {
+          std::scoped_lock lock(g_sessions_mutex);
+          const auto session_it = g_sessions.find(session_id);
+          if (session_it == g_sessions.end()) {
+            return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                "session_not_found", "Session does not exist or is closed.", nullptr));
+          }
+          session_root = session_it->second;
+        }
+
         std::filesystem::path file_path;
         std::string resolve_error;
-        if (!ResolveSessionPath(session_it->second,
+        if (!ResolveSessionPath(session_root,
                                 requested_path,
                                 &file_path,
                                 &resolve_error)) {
-          response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
               "invalid_path", resolve_error.c_str(), nullptr));
-        } else {
-          std::error_code ec;
-          if (!std::filesystem::exists(file_path, ec) || ec) {
-            response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-                "path_not_found", "Requested file does not exist.", nullptr));
-          } else if (!std::filesystem::is_regular_file(file_path, ec) || ec) {
-            response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-                "not_file", "Requested path is not a regular file.", nullptr));
-          } else {
-            std::vector<uint8_t> bytes;
-            std::string read_error;
-            if (!ReadFileBytes(file_path, &bytes, &read_error)) {
-              response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-                  "read_failed", read_error.c_str(), nullptr));
-            } else {
-              g_autoptr(FlValue) result = fl_value_new_uint8_list(bytes.data(),
-                                                                   bytes.size());
-              response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
-            }
-          }
         }
-      }
+
+        std::error_code ec;
+        if (!std::filesystem::exists(file_path, ec) || ec) {
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "path_not_found", "Requested file does not exist.", nullptr));
+        }
+        if (!std::filesystem::is_regular_file(file_path, ec) || ec) {
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "not_file", "Requested path is not a regular file.", nullptr));
+        }
+
+        std::vector<uint8_t> bytes;
+        std::string read_error;
+        if (!ReadFileBytes(file_path, &bytes, &read_error)) {
+          return FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "read_failed", read_error.c_str(), nullptr));
+        }
+
+        g_autoptr(FlValue) result =
+            fl_value_new_uint8_list(bytes.data(), bytes.size());
+        return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+      });
     }
   } else if (strcmp(method, "closeSession") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     const std::string session_id = ParseString(args, "sessionId");
     if (session_id.empty()) {
-      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+      g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
+          fl_method_error_response_new(
           "invalid_args", "Missing required argument: sessionId.", nullptr));
+      fl_method_call_respond(method_call, response, nullptr);
     } else {
-      g_sessions.erase(session_id);
-      response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+      {
+        std::scoped_lock lock(g_sessions_mutex);
+        g_sessions.erase(session_id);
+      }
+      g_autoptr(FlMethodResponse) response =
+          FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+      fl_method_call_respond(method_call, response, nullptr);
     }
   } else {
-    response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+    g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
+        fl_method_error_response_new(
         "unimplemented", "Method is not implemented for Linux yet.", nullptr));
+    fl_method_call_respond(method_call, response, nullptr);
   }
-
-  fl_method_call_respond(method_call, response, nullptr);
 }
 
 static void usb_sync_plugin_dispose(GObject* object) {
