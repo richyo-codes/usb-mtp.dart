@@ -474,9 +474,47 @@ std::wstring ReadManagerString(
   return buffer;
 }
 
+bool IsMtpDevice(const std::wstring& device_id) {
+  ComPtr<IPortableDevice> device;
+  ComPtr<IPortableDeviceContent> content;
+  if (FAILED(OpenPortableDevice(device_id, &device, &content))) {
+    return false;
+  }
+
+  ComPtr<IPortableDeviceProperties> properties;
+  if (FAILED(content->Properties(&properties))) {
+    return false;
+  }
+  ComPtr<IPortableDeviceKeyCollection> keys;
+  if (FAILED(CoCreateInstance(CLSID_PortableDeviceKeyCollection, nullptr,
+                              CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&keys)))) {
+    return false;
+  }
+  if (FAILED(keys->Add(WPD_DEVICE_PROTOCOL))) {
+    return false;
+  }
+  ComPtr<IPortableDeviceValues> values;
+  if (FAILED(properties->GetValues(WPD_DEVICE_OBJECT_ID, keys.Get(),
+                                   &values))) {
+    return false;
+  }
+
+  LPWSTR protocol = nullptr;
+  const HRESULT hr = values->GetStringValue(WPD_DEVICE_PROTOCOL, &protocol);
+  if (FAILED(hr) || protocol == nullptr) {
+    return false;
+  }
+  const std::string protocol_value = ToLowerAscii(WideToUtf8(protocol));
+  CoTaskMemFree(protocol);
+  return protocol_value == "mtp";
+}
+
 std::vector<UsbDeviceRecord> EnumerateDevices() {
   std::vector<UsbDeviceRecord> devices;
   for (const auto& device_id_wide : EnumerateDeviceIds()) {
+    if (!IsMtpDevice(device_id_wide)) {
+      continue;
+    }
     UsbDeviceRecord record;
     record.object_id_wide = device_id_wide;
     record.id = WideToUtf8(device_id_wide);

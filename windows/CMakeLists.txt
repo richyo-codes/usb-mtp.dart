@@ -34,6 +34,7 @@ target_link_libraries(${PLUGIN_NAME} PRIVATE
   flutter
   flutter_wrapper_plugin
   ole32
+  oleaut32
   portabledeviceguids
   portabledeviceids
   propsys
