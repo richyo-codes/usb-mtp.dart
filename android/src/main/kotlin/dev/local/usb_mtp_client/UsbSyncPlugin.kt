@@ -117,7 +117,10 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
         return usbManager.deviceList.values
             .sortedBy { it.deviceName }
             .mapNotNull { device ->
-                val transports = detectTransports(device)
+                val transports = detectMtpTransports(device)
+                if (transports.isEmpty()) {
+                    continue
+                }
                 val capabilities = detectCapabilities(transports)
                 if (!matchesFilter(device, filter, transports, capabilities)) {
                     return@mapNotNull null
@@ -150,7 +153,7 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
             return
         }
 
-        val transports = detectTransports(device)
+        val transports = detectMtpTransports(device)
         if (!transports.contains("mtp")) {
             result.error(
                 "unsupported_transport",
@@ -619,14 +622,11 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
         return true
     }
 
-    private fun detectTransports(device: UsbDevice): Set<String> {
+    private fun detectMtpTransports(device: UsbDevice): Set<String> {
         val transports = linkedSetOf<String>()
 
         if (device.deviceClass == UsbConstants.USB_CLASS_STILL_IMAGE) {
             transports.add("mtp")
-        }
-        if (device.deviceClass == UsbConstants.USB_CLASS_MASS_STORAGE) {
-            transports.add("massStorage")
         }
 
         for (index in 0 until device.interfaceCount) {
@@ -634,20 +634,13 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
             if (usbInterface.interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE) {
                 transports.add("mtp")
             }
-            if (usbInterface.interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE) {
-                transports.add("massStorage")
-            }
-        }
-
-        if (transports.isEmpty()) {
-            transports.add("unknown")
         }
         return transports
     }
 
     private fun detectCapabilities(transports: Set<String>): Set<String> {
         val capabilities = linkedSetOf("enumerate")
-        if (transports.contains("mtp") || transports.contains("massStorage")) {
+        if (transports.contains("mtp")) {
             capabilities.add("readFiles")
         }
         if (transports.contains("mtp")) {

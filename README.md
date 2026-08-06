@@ -7,7 +7,6 @@ Status:
 - Linux native implementation present
 - Android MTP implementation present (`openDevice`, `listEntries`, `readBytes`, `closeSession`)
 - Windows MTP implementation present (`listDevices`, `openDevice`, `listEntries`, `readBytes`, `closeSession`)
-- Android/Linux mass-storage implementations pending
 - `watchDevices` emits attach/detach/changed events using polling-diff today
 - Native OS event streams can be layered in later without changing app API
 - Linux MTP: detects existing GVFS mounts and can trigger `gio mount` via `openDevice`
@@ -20,11 +19,11 @@ Platform status:
 - Example app: implemented and used for manual UI testing
 
 Designed usage:
-- app code provides filters (for example a phone VID/PID or product name pattern)
-- package stays vendor-agnostic within USB MTP devices
+- app code can filter MTP devices by VID/PID, product name, or manufacturer
+- package stays vendor-agnostic across USB MTP devices
 
 Example app:
 - `cd example`
 - `flutter run -d windows`, `flutter run -d linux`, or `flutter run -d android`
-- use the filter panel to narrow by VID/PID or name pattern
-- open a device session and browse storage roots/directories
+- refresh the MTP device list after connecting a phone in File transfer mode
+- open a device session and browse storage roots and directories

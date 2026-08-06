@@ -1,4 +1,4 @@
-enum UsbTransport { mtp, massStorage, unknown }
+enum UsbTransport { mtp, unknown }
 
 enum UsbCapability { enumerate, readFiles, mount, watchEvents, unknown }
 
@@ -26,8 +26,9 @@ class UsbFilter {
       "vendorIds": vendorIds,
       "productIds": productIds,
       "transports": transports.map((UsbTransport x) => x.name).toList(),
-      "requiredCapabilities":
-          requiredCapabilities.map((UsbCapability x) => x.name).toList(),
+      "requiredCapabilities": requiredCapabilities
+          .map((UsbCapability x) => x.name)
+          .toList(),
       "productNamePattern": productNamePattern,
       "manufacturerPattern": manufacturerPattern,
     };
@@ -73,14 +74,10 @@ class UsbDeviceInfo {
       productName: map["productName"] as String?,
       serialNumber: map["serialNumber"] as String?,
       transports: transportsRaw
-          .map(
-            (dynamic value) => _transportFromString(value.toString()),
-          )
+          .map((dynamic value) => _transportFromString(value.toString()))
           .toList(growable: false),
       capabilities: capabilitiesRaw
-          .map(
-            (dynamic value) => _capabilityFromString(value.toString()),
-          )
+          .map((dynamic value) => _capabilityFromString(value.toString()))
           .toList(growable: false),
       isMounted: map["isMounted"] as bool?,
       mountPath: map["mountPath"] as String?,
@@ -92,10 +89,7 @@ class UsbSession {
   final String sessionId;
   final String deviceId;
 
-  const UsbSession({
-    required this.sessionId,
-    required this.deviceId,
-  });
+  const UsbSession({required this.sessionId, required this.deviceId});
 
   factory UsbSession.fromMap(Map<String, Object?> map) {
     return UsbSession(
@@ -135,10 +129,7 @@ class UsbDeviceEvent {
   final UsbDeviceEventType type;
   final UsbDeviceInfo device;
 
-  const UsbDeviceEvent({
-    required this.type,
-    required this.device,
-  });
+  const UsbDeviceEvent({required this.type, required this.device});
 
   factory UsbDeviceEvent.fromMap(Map<String, Object?> map) {
     return UsbDeviceEvent(
@@ -156,8 +147,6 @@ UsbTransport _transportFromString(String value) {
   switch (value) {
     case "mtp":
       return UsbTransport.mtp;
-    case "massStorage":
-      return UsbTransport.massStorage;
     default:
       return UsbTransport.unknown;
   }

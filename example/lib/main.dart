@@ -35,7 +35,6 @@ class DeviceListScreen extends StatefulWidget {
 class _DeviceListScreenState extends State<DeviceListScreen> {
   bool _loading = false;
   String? _errorText;
-  String _transportFilter = "mtp";
   List<UsbDeviceInfo> _devices = const <UsbDeviceInfo>[];
 
   @override
@@ -52,7 +51,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
 
     try {
       final List<UsbDeviceInfo> devices = await UsbSync.listDevices(
-        filter: UsbFilter(transports: _selectedTransports),
+        filter: const UsbFilter(transports: <UsbTransport>[UsbTransport.mtp]),
       );
       if (!mounted) {
         return;
@@ -76,14 +75,6 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
     }
   }
 
-  List<UsbTransport> get _selectedTransports {
-    return switch (_transportFilter) {
-      "mtp" => const <UsbTransport>[UsbTransport.mtp],
-      "massStorage" => const <UsbTransport>[UsbTransport.massStorage],
-      _ => const <UsbTransport>[],
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -99,39 +90,6 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
       ),
       body: Column(
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _transportFilter,
-                    decoration: const InputDecoration(
-                      labelText: "Transport filter",
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const <DropdownMenuItem<String>>[
-                      DropdownMenuItem(value: "mtp", child: Text("MTP")),
-                      DropdownMenuItem(
-                        value: "massStorage",
-                        child: Text("Mass storage"),
-                      ),
-                      DropdownMenuItem(value: "any", child: Text("Any")),
-                    ],
-                    onChanged: (String? value) {
-                      if (value == null) {
-                        return;
-                      }
-                      setState(() {
-                        _transportFilter = value;
-                      });
-                      _loadDevices();
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
           if (_loading) const LinearProgressIndicator(minHeight: 2),
           if (_errorText != null)
             Padding(
@@ -156,9 +114,7 @@ class _DeviceListScreenState extends State<DeviceListScreen> {
           ),
           Expanded(
             child: _devices.isEmpty
-                ? const Center(
-                    child: Text("No devices found for the current filter."),
-                  )
+                ? const Center(child: Text("No MTP devices found."))
                 : ListView.separated(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     itemCount: _devices.length,

@@ -29,8 +29,6 @@
 namespace {
 
 constexpr const char* kTransportMtp = "mtp";
-constexpr const char* kTransportMassStorage = "massStorage";
-constexpr const char* kTransportUnknown = "unknown";
 
 constexpr const char* kCapabilityEnumerate = "enumerate";
 constexpr const char* kCapabilityReadFiles = "readFiles";
@@ -261,18 +259,15 @@ bool HasGioCommand() {
   return available;
 }
 
-std::set<std::string> DetectTransports(const std::filesystem::path& device_path,
-                                       const std::string& device_name) {
-  std::set<std::string> transports;
+bool IsMtpDevice(const std::filesystem::path& device_path,
+                 const std::string& device_name) {
 
   std::string device_class_raw;
   if (ReadTrimmedFile(device_path / "bDeviceClass", &device_class_raw)) {
     int device_class = 0;
     if (ParseHexInt(device_class_raw, &device_class)) {
       if (device_class == 0x06) {
-        transports.insert(kTransportMtp);
-      } else if (device_class == 0x08) {
-        transports.insert(kTransportMassStorage);
+        return true;
       }
     }
   }
@@ -297,27 +292,17 @@ std::set<std::string> DetectTransports(const std::filesystem::path& device_path,
       continue;
     }
     if (interface_class == 0x06) {
-      transports.insert(kTransportMtp);
-    } else if (interface_class == 0x08) {
-      transports.insert(kTransportMassStorage);
+      return true;
     }
   }
 
-  if (transports.empty()) {
-    transports.insert(kTransportUnknown);
-  }
-  return transports;
+  return false;
 }
 
-std::set<std::string> DetectCapabilities(
-    const std::set<std::string>& transports) {
+std::set<std::string> DetectCapabilities() {
   std::set<std::string> capabilities{kCapabilityEnumerate};
-  if (transports.count(kTransportMtp) > 0 ||
-      transports.count(kTransportMassStorage) > 0) {
-    capabilities.insert(kCapabilityReadFiles);
-  }
-  if (transports.count(kTransportMassStorage) > 0 ||
-      (transports.count(kTransportMtp) > 0 && HasGioCommand())) {
+  capabilities.insert(kCapabilityReadFiles);
+  if (HasGioCommand()) {
     capabilities.insert(kCapabilityMount);
   }
   return capabilities;
@@ -779,9 +764,9 @@ std::vector<UsbDeviceRecord> EnumerateDevices() {
       ParseDecInt(dev_raw, &dev_num);
     }
 
-    std::set<std::string> transports =
-        DetectTransports(device_path, device_name);
-    std::set<std::string> capabilities = DetectCapabilities(transports);
+    const bool is_mtp = IsMtpDevice(device_path, device_name);
+    std::set<std::string> transports;
+    std::set<std::string> capabilities;
 
     bool is_mounted = false;
     std::string mount_path;
@@ -795,10 +780,13 @@ std::vector<UsbDeviceRecord> EnumerateDevices() {
     if (existing_mount.has_value()) {
       is_mounted = true;
       mount_path = existing_mount->string();
-      transports.insert(kTransportMtp);
-      capabilities.insert(kCapabilityReadFiles);
-      capabilities.insert(kCapabilityMount);
     }
+
+    if (!is_mtp && !is_mounted) {
+      continue;
+    }
+    transports.insert(kTransportMtp);
+    capabilities = DetectCapabilities();
 
     UsbDeviceRecord record;
     record.id = device_name;
