@@ -175,6 +175,7 @@ class DeviceBrowserScreen extends StatefulWidget {
 class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
   bool _opening = true;
   bool _loadingEntries = false;
+  String? _readingPath;
   String? _errorText;
   UsbSession? _session;
   String _currentPath = "/";
@@ -267,13 +268,40 @@ class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
     }
   }
 
-  Future<void> _showFilePath(UsbEntry entry) async {
-    if (!mounted) {
+  Future<void> _readFile(UsbEntry entry) async {
+    final UsbSession? session = _session;
+    if (session == null || _readingPath != null) {
       return;
     }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text("File: ${entry.path}")));
+
+    setState(() {
+      _readingPath = entry.path;
+    });
+    try {
+      final bytes = await UsbSync.readBytes(
+        sessionId: session.sessionId,
+        path: entry.path,
+      );
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Read ${bytes.length} bytes: ${entry.path}")),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text("Read failed: $error")));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _readingPath = null;
+        });
+      }
+    }
   }
 
   String _parentPath(String path) {
@@ -373,13 +401,27 @@ class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
                         subtitle: SelectableText(entry.path),
                         trailing: entry.isDirectory
                             ? const Icon(Icons.chevron_right)
-                            : null,
+                            : IconButton(
+                                onPressed: _readingPath == null
+                                    ? () => _readFile(entry)
+                                    : null,
+                                icon: _readingPath == entry.path
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.download_outlined),
+                                tooltip: "Read bytes",
+                              ),
                         onTap: () {
                           if (entry.isDirectory) {
                             _loadEntries(entry.path);
                             return;
                           }
-                          _showFilePath(entry);
+                          _readFile(entry);
                         },
                       );
                     },
