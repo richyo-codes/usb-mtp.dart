@@ -13,9 +13,10 @@ Status:
 - `example/` app included for manual device discovery and file-browsing tests
 
 Platform status:
-- Linux: implemented and tested most thoroughly
+- Linux: implemented and tested most thoroughly with GNOME/GVFS; KDE KIO is not yet a direct backend
 - Android: implemented, basic compile/runtime validation only
 - Windows: implemented, compile/runtime validation still pending
+- macOS: planned; see [macOS support plan](docs/macos-support.md)
 - Example app: implemented and used for manual UI testing
 
 Designed usage:
@@ -27,3 +28,13 @@ Example app:
 - `flutter run -d windows`, `flutter run -d linux`, or `flutter run -d android`
 - refresh the MTP device list after connecting a phone in File transfer mode
 - open a device session and browse storage roots and directories
+- select a small file or use its download action to verify `readBytes`; the app shows its byte count and full device path
+
+Windows verification:
+- enable File transfer on a connected Android device, then run `flutter run -d windows` from `example/`
+- refresh the device list, open the device, browse a storage root, and read a small file
+- Windows device interaction is still awaiting validation on physical hardware
+
+Linux desktop support:
+- GNOME/GVFS mounts are detected and can be opened through `gio`
+- KDE's `kio-mtp` exposes an `mtp:/` virtual path rather than a stable POSIX mount path, so it is not yet supported directly; see [Linux MTP backend plan](docs/linux-mtp-backends.md)

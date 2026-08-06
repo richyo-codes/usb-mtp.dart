@@ -9,9 +9,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iterator>
 #include <map>
@@ -21,18 +21,18 @@
 #include <set>
 #include <sstream>
 #include <string>
-#include <vector>
 #include <thread>
+#include <vector>
 
 #include <unistd.h>
 
 namespace {
 
-constexpr const char* kTransportMtp = "mtp";
+constexpr const char *kTransportMtp = "mtp";
 
-constexpr const char* kCapabilityEnumerate = "enumerate";
-constexpr const char* kCapabilityReadFiles = "readFiles";
-constexpr const char* kCapabilityMount = "mount";
+constexpr const char *kCapabilityEnumerate = "enumerate";
+constexpr const char *kCapabilityReadFiles = "readFiles";
+constexpr const char *kCapabilityMount = "mount";
 
 struct DeviceFilter {
   std::set<int> vendor_ids;
@@ -63,12 +63,12 @@ std::mutex g_sessions_mutex;
 std::atomic<uint64_t> g_next_session_id{1};
 
 struct AsyncMethodCallResponse {
-  FlMethodCall* method_call;
-  FlMethodResponse* response;
+  FlMethodCall *method_call;
+  FlMethodResponse *response;
 };
 
 gboolean CompleteAsyncMethodCallResponse(gpointer data) {
-  auto* pending = static_cast<AsyncMethodCallResponse*>(data);
+  auto *pending = static_cast<AsyncMethodCallResponse *>(data);
   fl_method_call_respond(pending->method_call, pending->response, nullptr);
   g_object_unref(pending->method_call);
   g_object_unref(pending->response);
@@ -76,9 +76,9 @@ gboolean CompleteAsyncMethodCallResponse(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-void RespondMethodCallAsync(FlMethodCall* method_call,
-                            FlMethodResponse* response) {
-  auto* pending = new AsyncMethodCallResponse{
+void RespondMethodCallAsync(FlMethodCall *method_call,
+                            FlMethodResponse *response) {
+  auto *pending = new AsyncMethodCallResponse{
       FL_METHOD_CALL(g_object_ref(method_call)),
       FL_METHOD_RESPONSE(g_object_ref(response)),
   };
@@ -86,7 +86,7 @@ void RespondMethodCallAsync(FlMethodCall* method_call,
 }
 
 template <typename WorkFn>
-void RunMethodCallAsync(FlMethodCall* method_call, WorkFn work) {
+void RunMethodCallAsync(FlMethodCall *method_call, WorkFn work) {
   g_object_ref(method_call);
   std::thread([method_call, work = std::move(work)]() mutable {
     g_autoptr(FlMethodResponse) response = work();
@@ -99,14 +99,14 @@ void RunMethodCallAsync(FlMethodCall* method_call, WorkFn work) {
   }).detach();
 }
 
-std::string ToLower(const std::string& value) {
+std::string ToLower(const std::string &value) {
   std::string output = value;
   std::transform(output.begin(), output.end(), output.begin(),
                  [](unsigned char c) { return std::tolower(c); });
   return output;
 }
 
-std::string Trim(const std::string& value) {
+std::string Trim(const std::string &value) {
   size_t start = 0;
   while (start < value.size() &&
          std::isspace(static_cast<unsigned char>(value[start])) != 0) {
@@ -121,7 +121,7 @@ std::string Trim(const std::string& value) {
   return value.substr(start, end - start);
 }
 
-bool ReadTrimmedFile(const std::filesystem::path& path, std::string* out) {
+bool ReadTrimmedFile(const std::filesystem::path &path, std::string *out) {
   std::ifstream file(path);
   if (!file.is_open()) {
     return false;
@@ -135,11 +135,11 @@ bool ReadTrimmedFile(const std::filesystem::path& path, std::string* out) {
   return true;
 }
 
-bool ParseHexInt(const std::string& value, int* out) {
+bool ParseHexInt(const std::string &value, int *out) {
   if (value.empty()) {
     return false;
   }
-  char* end = nullptr;
+  char *end = nullptr;
   const long parsed = std::strtol(value.c_str(), &end, 16);
   if (end == value.c_str()) {
     return false;
@@ -148,11 +148,11 @@ bool ParseHexInt(const std::string& value, int* out) {
   return true;
 }
 
-bool ParseDecInt(const std::string& value, int* out) {
+bool ParseDecInt(const std::string &value, int *out) {
   if (value.empty()) {
     return false;
   }
-  char* end = nullptr;
+  char *end = nullptr;
   const long parsed = std::strtol(value.c_str(), &end, 10);
   if (end == value.c_str()) {
     return false;
@@ -161,7 +161,7 @@ bool ParseDecInt(const std::string& value, int* out) {
   return true;
 }
 
-bool PatternMatches(const std::string& value, const std::string& pattern) {
+bool PatternMatches(const std::string &value, const std::string &pattern) {
   if (pattern.empty()) {
     return true;
   }
@@ -179,7 +179,7 @@ bool PatternMatches(const std::string& value, const std::string& pattern) {
   }
 }
 
-std::set<int> ParseIntSet(FlValue* value) {
+std::set<int> ParseIntSet(FlValue *value) {
   std::set<int> output;
   if (value == nullptr || fl_value_get_type(value) != FL_VALUE_TYPE_LIST) {
     return output;
@@ -187,7 +187,7 @@ std::set<int> ParseIntSet(FlValue* value) {
 
   const size_t length = fl_value_get_length(value);
   for (size_t i = 0; i < length; i++) {
-    FlValue* item = fl_value_get_list_value(value, i);
+    FlValue *item = fl_value_get_list_value(value, i);
     if (item == nullptr) {
       continue;
     }
@@ -201,7 +201,7 @@ std::set<int> ParseIntSet(FlValue* value) {
   return output;
 }
 
-std::set<std::string> ParseStringSet(FlValue* value) {
+std::set<std::string> ParseStringSet(FlValue *value) {
   std::set<std::string> output;
   if (value == nullptr || fl_value_get_type(value) != FL_VALUE_TYPE_LIST) {
     return output;
@@ -209,7 +209,7 @@ std::set<std::string> ParseStringSet(FlValue* value) {
 
   const size_t length = fl_value_get_length(value);
   for (size_t i = 0; i < length; i++) {
-    FlValue* item = fl_value_get_list_value(value, i);
+    FlValue *item = fl_value_get_list_value(value, i);
     if (item == nullptr || fl_value_get_type(item) != FL_VALUE_TYPE_STRING) {
       continue;
     }
@@ -218,18 +218,18 @@ std::set<std::string> ParseStringSet(FlValue* value) {
   return output;
 }
 
-std::string ParseString(FlValue* map, const char* key) {
+std::string ParseString(FlValue *map, const char *key) {
   if (map == nullptr || fl_value_get_type(map) != FL_VALUE_TYPE_MAP) {
     return "";
   }
-  FlValue* value = fl_value_lookup_string(map, key);
+  FlValue *value = fl_value_lookup_string(map, key);
   if (value == nullptr || fl_value_get_type(value) != FL_VALUE_TYPE_STRING) {
     return "";
   }
   return fl_value_get_string(value);
 }
 
-DeviceFilter ParseFilter(FlValue* args) {
+DeviceFilter ParseFilter(FlValue *args) {
   DeviceFilter filter;
   if (args == nullptr || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
     return filter;
@@ -237,7 +237,8 @@ DeviceFilter ParseFilter(FlValue* args) {
 
   filter.vendor_ids = ParseIntSet(fl_value_lookup_string(args, "vendorIds"));
   filter.product_ids = ParseIntSet(fl_value_lookup_string(args, "productIds"));
-  filter.transports = ParseStringSet(fl_value_lookup_string(args, "transports"));
+  filter.transports =
+      ParseStringSet(fl_value_lookup_string(args, "transports"));
   filter.required_capabilities =
       ParseStringSet(fl_value_lookup_string(args, "requiredCapabilities"));
   filter.product_name_pattern = ParseString(args, "productNamePattern");
@@ -249,7 +250,7 @@ bool HasGioCommand() {
   static bool initialized = false;
   static bool available = false;
   if (!initialized) {
-    gchar* path = g_find_program_in_path("gio");
+    gchar *path = g_find_program_in_path("gio");
     if (path != nullptr) {
       available = true;
       g_free(path);
@@ -259,8 +260,14 @@ bool HasGioCommand() {
   return available;
 }
 
-bool IsMtpDevice(const std::filesystem::path& device_path,
-                 const std::string& device_name) {
+bool IsKdeSession() {
+  const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
+  return desktop != nullptr &&
+         ToLower(desktop).find("kde") != std::string::npos;
+}
+
+bool IsMtpDevice(const std::filesystem::path &device_path,
+                 const std::string &device_name) {
 
   std::string device_class_raw;
   if (ReadTrimmedFile(device_path / "bDeviceClass", &device_class_raw)) {
@@ -273,7 +280,8 @@ bool IsMtpDevice(const std::filesystem::path& device_path,
   }
 
   std::error_code ec;
-  for (const auto& child : std::filesystem::directory_iterator(device_path, ec)) {
+  for (const auto &child :
+       std::filesystem::directory_iterator(device_path, ec)) {
     if (ec) {
       break;
     }
@@ -283,7 +291,8 @@ bool IsMtpDevice(const std::filesystem::path& device_path,
     }
 
     std::string interface_class_raw;
-    if (!ReadTrimmedFile(child.path() / "bInterfaceClass", &interface_class_raw)) {
+    if (!ReadTrimmedFile(child.path() / "bInterfaceClass",
+                         &interface_class_raw)) {
       continue;
     }
 
@@ -308,12 +317,12 @@ std::set<std::string> DetectCapabilities() {
   return capabilities;
 }
 
-bool MatchesSetIntersection(const std::set<std::string>& required,
-                            const std::set<std::string>& actual) {
+bool MatchesSetIntersection(const std::set<std::string> &required,
+                            const std::set<std::string> &actual) {
   if (required.empty()) {
     return true;
   }
-  for (const auto& value : actual) {
+  for (const auto &value : actual) {
     if (required.count(value) > 0) {
       return true;
     }
@@ -321,9 +330,9 @@ bool MatchesSetIntersection(const std::set<std::string>& required,
   return false;
 }
 
-bool MatchesRequiredCapabilities(const std::set<std::string>& required,
-                                 const std::set<std::string>& actual) {
-  for (const auto& value : required) {
+bool MatchesRequiredCapabilities(const std::set<std::string> &required,
+                                 const std::set<std::string> &actual) {
+  for (const auto &value : required) {
     if (actual.count(value) == 0) {
       return false;
     }
@@ -331,23 +340,23 @@ bool MatchesRequiredCapabilities(const std::set<std::string>& required,
   return true;
 }
 
-bool MatchesFilter(const DeviceFilter& filter,
-                   int vendor_id,
-                   int product_id,
-                   const std::string& manufacturer_name,
-                   const std::string& product_name,
-                   const std::set<std::string>& transports,
-                   const std::set<std::string>& capabilities) {
+bool MatchesFilter(const DeviceFilter &filter, int vendor_id, int product_id,
+                   const std::string &manufacturer_name,
+                   const std::string &product_name,
+                   const std::set<std::string> &transports,
+                   const std::set<std::string> &capabilities) {
   if (!filter.vendor_ids.empty() && filter.vendor_ids.count(vendor_id) == 0) {
     return false;
   }
-  if (!filter.product_ids.empty() && filter.product_ids.count(product_id) == 0) {
+  if (!filter.product_ids.empty() &&
+      filter.product_ids.count(product_id) == 0) {
     return false;
   }
   if (!MatchesSetIntersection(filter.transports, transports)) {
     return false;
   }
-  if (!MatchesRequiredCapabilities(filter.required_capabilities, capabilities)) {
+  if (!MatchesRequiredCapabilities(filter.required_capabilities,
+                                   capabilities)) {
     return false;
   }
   if (!PatternMatches(product_name, filter.product_name_pattern)) {
@@ -359,13 +368,13 @@ bool MatchesFilter(const DeviceFilter& filter,
   return true;
 }
 
-std::string UrlDecode(const std::string& raw) {
+std::string UrlDecode(const std::string &raw) {
   std::string decoded;
   decoded.reserve(raw.size());
   for (size_t i = 0; i < raw.size(); i++) {
     if (raw[i] == '%' && i + 2 < raw.size()) {
       const std::string hex = raw.substr(i + 1, 2);
-      char* end = nullptr;
+      char *end = nullptr;
       const long value = std::strtol(hex.c_str(), &end, 16);
       if (end != hex.c_str()) {
         decoded.push_back(static_cast<char>(value));
@@ -378,7 +387,7 @@ std::string UrlDecode(const std::string& raw) {
   return decoded;
 }
 
-std::string NormalizeSerial(const std::string& raw) {
+std::string NormalizeSerial(const std::string &raw) {
   std::string out;
   out.reserve(raw.size());
   for (char c : raw) {
@@ -390,7 +399,7 @@ std::string NormalizeSerial(const std::string& raw) {
   return out;
 }
 
-std::string StripLeadingZeros(const std::string& raw) {
+std::string StripLeadingZeros(const std::string &raw) {
   size_t start = 0;
   while (start < raw.size() && raw[start] == '0') {
     start++;
@@ -411,20 +420,20 @@ std::string Pad4Hex(int value) {
   return stream.str();
 }
 
-void DebugLog(const std::string& message) {
+void DebugLog(const std::string &message) {
   g_printerr("[usb_mtp_client/linux] %s\n", message.c_str());
 }
 
-std::string DescribeDevice(const UsbDeviceRecord& device) {
+std::string DescribeDevice(const UsbDeviceRecord &device) {
   std::ostringstream stream;
   stream << "id=" << device.id << " vid=" << Pad4Hex(device.vendor_id)
-         << " pid=" << Pad4Hex(device.product_id)
-         << " serial=" << (device.serial_number.empty() ? "<none>" : device.serial_number)
+         << " pid=" << Pad4Hex(device.product_id) << " serial="
+         << (device.serial_number.empty() ? "<none>" : device.serial_number)
          << " bus=" << device.bus_num << " dev=" << device.dev_num;
   return stream.str();
 }
 
-std::string JoinArgs(const std::vector<std::string>& args) {
+std::string JoinArgs(const std::vector<std::string> &args) {
   std::ostringstream stream;
   for (size_t i = 0; i < args.size(); i++) {
     if (i > 0) {
@@ -440,7 +449,8 @@ std::filesystem::path GvfsMountRoot() {
          std::to_string(static_cast<uint64_t>(getuid())) / "gvfs";
 }
 
-std::optional<std::filesystem::path> FindMtpMountPath(const UsbDeviceRecord& device) {
+std::optional<std::filesystem::path>
+FindMtpMountPath(const UsbDeviceRecord &device) {
   const std::filesystem::path root = GvfsMountRoot();
   std::error_code ec;
   if (!std::filesystem::exists(root, ec) || ec) {
@@ -457,7 +467,7 @@ std::optional<std::filesystem::path> FindMtpMountPath(const UsbDeviceRecord& dev
   const std::regex usb_pattern("usb:([0-9]{3}),([0-9]{3})");
   const std::regex vidpid_pattern(
       "mtp:host=([0-9a-fA-F]{4})_([0-9a-fA-F]{4})(?:_([^/]+))?");
-  for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+  for (const auto &entry : std::filesystem::directory_iterator(root, ec)) {
     if (ec) {
       break;
     }
@@ -478,8 +488,7 @@ std::optional<std::filesystem::path> FindMtpMountPath(const UsbDeviceRecord& dev
     if (can_match_busdev) {
       std::smatch usb_match;
       if (std::regex_search(decoded, usb_match, usb_pattern) &&
-          usb_match.size() >= 3 &&
-          usb_match[1].str() == bus &&
+          usb_match.size() >= 3 && usb_match[1].str() == bus &&
           usb_match[2].str() == dev) {
         matched = true;
       }
@@ -493,16 +502,16 @@ std::optional<std::filesystem::path> FindMtpMountPath(const UsbDeviceRecord& dev
         int mount_pid = 0;
         if (ParseHexInt(vp_match[1].str(), &mount_vid) &&
             ParseHexInt(vp_match[2].str(), &mount_pid) &&
-            mount_vid == device.vendor_id &&
-            mount_pid == device.product_id) {
+            mount_vid == device.vendor_id && mount_pid == device.product_id) {
           if (vp_match.size() >= 4 && !vp_match[3].str().empty() &&
               !normalized_serial.empty()) {
             const std::string mount_serial = NormalizeSerial(vp_match[3].str());
             const std::string lhs = StripLeadingZeros(normalized_serial);
             const std::string rhs = StripLeadingZeros(mount_serial);
-            matched = mount_serial == normalized_serial || lhs == rhs ||
-                      normalized_serial.find(mount_serial) != std::string::npos ||
-                      mount_serial.find(normalized_serial) != std::string::npos;
+            matched =
+                mount_serial == normalized_serial || lhs == rhs ||
+                normalized_serial.find(mount_serial) != std::string::npos ||
+                mount_serial.find(normalized_serial) != std::string::npos;
           } else {
             matched = true;
           }
@@ -520,7 +529,7 @@ std::optional<std::filesystem::path> FindMtpMountPath(const UsbDeviceRecord& dev
   return std::nullopt;
 }
 
-bool RunCommand(const std::vector<std::string>& args, std::string* error_out) {
+bool RunCommand(const std::vector<std::string> &args, std::string *error_out) {
   if (args.empty()) {
     if (error_out != nullptr) {
       *error_out = "No command provided.";
@@ -530,30 +539,22 @@ bool RunCommand(const std::vector<std::string>& args, std::string* error_out) {
 
   DebugLog("Running command: " + JoinArgs(args));
 
-  std::vector<gchar*> argv;
+  std::vector<gchar *> argv;
   argv.reserve(args.size() + 1);
-  for (const auto& arg : args) {
-    argv.push_back(const_cast<gchar*>(arg.c_str()));
+  for (const auto &arg : args) {
+    argv.push_back(const_cast<gchar *>(arg.c_str()));
   }
   argv.push_back(nullptr);
 
   gint exit_status = 0;
-  gchar* std_out = nullptr;
-  gchar* std_err = nullptr;
+  gchar *std_out = nullptr;
+  gchar *std_err = nullptr;
   g_autoptr(GError) error = nullptr;
-  const gboolean spawned = g_spawn_sync(
-      nullptr,
-      argv.data(),
-      nullptr,
-      G_SPAWN_SEARCH_PATH,
-      nullptr,
-      nullptr,
-      &std_out,
-      &std_err,
-      &exit_status,
-      &error);
-  g_autofree gchar* scoped_out = std_out;
-  g_autofree gchar* scoped_err = std_err;
+  const gboolean spawned =
+      g_spawn_sync(nullptr, argv.data(), nullptr, G_SPAWN_SEARCH_PATH, nullptr,
+                   nullptr, &std_out, &std_err, &exit_status, &error);
+  g_autofree gchar *scoped_out = std_out;
+  g_autofree gchar *scoped_err = std_err;
 
   if (!spawned) {
     if (error_out != nullptr) {
@@ -587,7 +588,7 @@ bool RunCommand(const std::vector<std::string>& args, std::string* error_out) {
   return true;
 }
 
-std::vector<std::string> BuildMtpCandidateUris(const UsbDeviceRecord& device) {
+std::vector<std::string> BuildMtpCandidateUris(const UsbDeviceRecord &device) {
   std::vector<std::string> uris;
   if (device.vendor_id > 0 && device.product_id > 0 &&
       !device.serial_number.empty()) {
@@ -602,7 +603,7 @@ std::vector<std::string> BuildMtpCandidateUris(const UsbDeviceRecord& device) {
   return uris;
 }
 
-bool TryMountMtpViaGio(const UsbDeviceRecord& device, std::string* error_out) {
+bool TryMountMtpViaGio(const UsbDeviceRecord &device, std::string *error_out) {
   DebugLog("Attempting MTP mount for " + DescribeDevice(device));
   if (!HasGioCommand()) {
     if (error_out != nullptr) {
@@ -619,12 +620,12 @@ bool TryMountMtpViaGio(const UsbDeviceRecord& device, std::string* error_out) {
     return false;
   }
 
-  for (const auto& uri : uris) {
+  for (const auto &uri : uris) {
     DebugLog("Candidate MTP URI: " + uri);
   }
 
   std::vector<std::string> errors;
-  for (const auto& uri : uris) {
+  for (const auto &uri : uris) {
     std::string mount_error;
     if (RunCommand({"gio", "mount", uri}, &mount_error)) {
       return true;
@@ -658,20 +659,25 @@ bool TryMountMtpViaGio(const UsbDeviceRecord& device, std::string* error_out) {
   if (error_out != nullptr) {
     std::ostringstream stream;
     stream << "gio mount failed.";
-    for (const auto& error : errors) {
+    for (const auto &error : errors) {
       stream << " " << error;
+    }
+    if (IsKdeSession()) {
+      stream << " KDE's KIO MTP backend does not expose a stable POSIX mount "
+                "path for this plugin; close any Dolphin MTP session and use "
+                "a GVFS MTP mount, or use a future direct libmtp backend.";
     }
     *error_out = stream.str();
   }
-  DebugLog("All MTP mount attempts failed for " + DescribeDevice(device) +
-           " error=" + (error_out != nullptr ? *error_out : std::string("unknown")));
+  DebugLog(
+      "All MTP mount attempts failed for " + DescribeDevice(device) +
+      " error=" + (error_out != nullptr ? *error_out : std::string("unknown")));
   return false;
 }
 
-std::optional<std::filesystem::path> EnsureMtpMountPath(
-    const UsbDeviceRecord& device,
-    bool allow_mount,
-    std::string* error_out) {
+std::optional<std::filesystem::path>
+EnsureMtpMountPath(const UsbDeviceRecord &device, bool allow_mount,
+                   std::string *error_out) {
   DebugLog("Ensuring MTP mount path for " + DescribeDevice(device) +
            " allow_mount=" + std::string(allow_mount ? "true" : "false"));
   if (device.bus_num <= 0 || device.dev_num <= 0) {
@@ -724,7 +730,7 @@ std::vector<UsbDeviceRecord> EnumerateDevices() {
   std::vector<UsbDeviceRecord> devices;
   const std::filesystem::path root("/sys/bus/usb/devices");
   std::error_code ec;
-  for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+  for (const auto &entry : std::filesystem::directory_iterator(root, ec)) {
     if (ec) {
       break;
     }
@@ -806,8 +812,8 @@ std::vector<UsbDeviceRecord> EnumerateDevices() {
   return devices;
 }
 
-std::optional<UsbDeviceRecord> FindDeviceById(const std::string& device_id) {
-  for (const auto& device : EnumerateDevices()) {
+std::optional<UsbDeviceRecord> FindDeviceById(const std::string &device_id) {
+  for (const auto &device : EnumerateDevices()) {
     if (device.id == device_id) {
       return device;
     }
@@ -815,47 +821,50 @@ std::optional<UsbDeviceRecord> FindDeviceById(const std::string& device_id) {
   return std::nullopt;
 }
 
-FlValue* NewStringList(const std::set<std::string>& values) {
-  FlValue* list = fl_value_new_list();
-  for (const auto& value : values) {
+FlValue *NewStringList(const std::set<std::string> &values) {
+  FlValue *list = fl_value_new_list();
+  for (const auto &value : values) {
     fl_value_append_take(list, fl_value_new_string(value.c_str()));
   }
   return list;
 }
 
-FlValue* BuildDeviceList(const DeviceFilter& filter) {
-  FlValue* list = fl_value_new_list();
+FlValue *BuildDeviceList(const DeviceFilter &filter) {
+  FlValue *list = fl_value_new_list();
 
-  for (const auto& device : EnumerateDevices()) {
-    if (!MatchesFilter(filter,
-                       device.vendor_id,
-                       device.product_id,
-                       device.manufacturer_name,
-                       device.product_name,
-                       device.transports,
-                       device.capabilities)) {
+  for (const auto &device : EnumerateDevices()) {
+    if (!MatchesFilter(filter, device.vendor_id, device.product_id,
+                       device.manufacturer_name, device.product_name,
+                       device.transports, device.capabilities)) {
       continue;
     }
 
-    FlValue* map = fl_value_new_map();
+    FlValue *map = fl_value_new_map();
     fl_value_set_string_take(map, "id", fl_value_new_string(device.id.c_str()));
-    fl_value_set_string_take(map, "vendorId", fl_value_new_int(device.vendor_id));
-    fl_value_set_string_take(map, "productId", fl_value_new_int(device.product_id));
+    fl_value_set_string_take(map, "vendorId",
+                             fl_value_new_int(device.vendor_id));
+    fl_value_set_string_take(map, "productId",
+                             fl_value_new_int(device.product_id));
     if (!device.manufacturer_name.empty()) {
-      fl_value_set_string_take(map, "manufacturerName",
-                               fl_value_new_string(device.manufacturer_name.c_str()));
+      fl_value_set_string_take(
+          map, "manufacturerName",
+          fl_value_new_string(device.manufacturer_name.c_str()));
     }
     if (!device.product_name.empty()) {
-      fl_value_set_string_take(map, "productName",
-                               fl_value_new_string(device.product_name.c_str()));
+      fl_value_set_string_take(
+          map, "productName", fl_value_new_string(device.product_name.c_str()));
     }
     if (!device.serial_number.empty()) {
-      fl_value_set_string_take(map, "serialNumber",
-                               fl_value_new_string(device.serial_number.c_str()));
+      fl_value_set_string_take(
+          map, "serialNumber",
+          fl_value_new_string(device.serial_number.c_str()));
     }
-    fl_value_set_string_take(map, "transports", NewStringList(device.transports));
-    fl_value_set_string_take(map, "capabilities", NewStringList(device.capabilities));
-    fl_value_set_string_take(map, "isMounted", fl_value_new_bool(device.is_mounted));
+    fl_value_set_string_take(map, "transports",
+                             NewStringList(device.transports));
+    fl_value_set_string_take(map, "capabilities",
+                             NewStringList(device.capabilities));
+    fl_value_set_string_take(map, "isMounted",
+                             fl_value_new_bool(device.is_mounted));
     if (!device.mount_path.empty()) {
       fl_value_set_string_take(map, "mountPath",
                                fl_value_new_string(device.mount_path.c_str()));
@@ -869,13 +878,13 @@ FlValue* BuildDeviceList(const DeviceFilter& filter) {
   return list;
 }
 
-std::string NextSessionId(const std::string& device_id) {
+std::string NextSessionId(const std::string &device_id) {
   return "linux:" + device_id + ":" +
          std::to_string(g_next_session_id.fetch_add(1));
 }
 
-bool IsPathInsideRoot(const std::filesystem::path& root,
-                      const std::filesystem::path& candidate) {
+bool IsPathInsideRoot(const std::filesystem::path &root,
+                      const std::filesystem::path &candidate) {
   const auto normalized_root = root.lexically_normal();
   const auto normalized_candidate = candidate.lexically_normal();
   auto root_it = normalized_root.begin();
@@ -888,10 +897,10 @@ bool IsPathInsideRoot(const std::filesystem::path& root,
   return true;
 }
 
-bool ResolveSessionPath(const std::filesystem::path& session_root,
-                        const std::string& requested_path,
-                        std::filesystem::path* out_path,
-                        std::string* error_out) {
+bool ResolveSessionPath(const std::filesystem::path &session_root,
+                        const std::string &requested_path,
+                        std::filesystem::path *out_path,
+                        std::string *error_out) {
   if (out_path == nullptr) {
     if (error_out != nullptr) {
       *error_out = "Output path pointer is null.";
@@ -899,14 +908,15 @@ bool ResolveSessionPath(const std::filesystem::path& session_root,
     return false;
   }
 
-  std::filesystem::path relative =
-      requested_path.empty() ? std::filesystem::path("/") :
-                               std::filesystem::path(requested_path);
+  std::filesystem::path relative = requested_path.empty()
+                                       ? std::filesystem::path("/")
+                                       : std::filesystem::path(requested_path);
   if (relative.is_absolute()) {
     relative = relative.lexically_relative("/");
   }
 
-  const std::filesystem::path resolved = (session_root / relative).lexically_normal();
+  const std::filesystem::path resolved =
+      (session_root / relative).lexically_normal();
   if (!IsPathInsideRoot(session_root, resolved)) {
     if (error_out != nullptr) {
       *error_out = "Path escapes session root.";
@@ -918,17 +928,18 @@ bool ResolveSessionPath(const std::filesystem::path& session_root,
   return true;
 }
 
-int64_t ToEpochMs(const std::filesystem::file_time_type& time_value) {
+int64_t ToEpochMs(const std::filesystem::file_time_type &time_value) {
   using std::chrono::duration_cast;
   using std::chrono::milliseconds;
   using std::chrono::system_clock;
-  const auto adjusted = system_clock::now() +
-                        (time_value - std::filesystem::file_time_type::clock::now());
+  const auto adjusted =
+      system_clock::now() +
+      (time_value - std::filesystem::file_time_type::clock::now());
   return duration_cast<milliseconds>(adjusted.time_since_epoch()).count();
 }
 
-FlValue* BuildEntriesList(const std::filesystem::path& session_root,
-                          const std::filesystem::path& directory) {
+FlValue *BuildEntriesList(const std::filesystem::path &session_root,
+                          const std::filesystem::path &directory) {
   struct EntryRow {
     std::string path;
     std::string name;
@@ -939,7 +950,7 @@ FlValue* BuildEntriesList(const std::filesystem::path& session_root,
 
   std::vector<EntryRow> rows;
   std::error_code ec;
-  for (const auto& entry : std::filesystem::directory_iterator(directory, ec)) {
+  for (const auto &entry : std::filesystem::directory_iterator(directory, ec)) {
     if (ec) {
       break;
     }
@@ -947,7 +958,8 @@ FlValue* BuildEntriesList(const std::filesystem::path& session_root,
     EntryRow row;
     row.name = entry.path().filename().string();
 
-    const std::filesystem::path rel = entry.path().lexically_relative(session_root);
+    const std::filesystem::path rel =
+        entry.path().lexically_relative(session_root);
     const std::string rel_str = rel.generic_string();
     row.path = "/" + rel_str;
     row.is_directory = entry.is_directory(ec);
@@ -976,21 +988,25 @@ FlValue* BuildEntriesList(const std::filesystem::path& session_root,
     rows.push_back(row);
   }
 
-  std::sort(rows.begin(), rows.end(), [](const EntryRow& a, const EntryRow& b) {
+  std::sort(rows.begin(), rows.end(), [](const EntryRow &a, const EntryRow &b) {
     if (a.is_directory != b.is_directory) {
       return a.is_directory > b.is_directory;
     }
     return a.name < b.name;
   });
 
-  FlValue* list = fl_value_new_list();
-  for (const auto& row : rows) {
-    FlValue* map = fl_value_new_map();
-    fl_value_set_string_take(map, "path", fl_value_new_string(row.path.c_str()));
-    fl_value_set_string_take(map, "name", fl_value_new_string(row.name.c_str()));
-    fl_value_set_string_take(map, "isDirectory", fl_value_new_bool(row.is_directory));
+  FlValue *list = fl_value_new_list();
+  for (const auto &row : rows) {
+    FlValue *map = fl_value_new_map();
+    fl_value_set_string_take(map, "path",
+                             fl_value_new_string(row.path.c_str()));
+    fl_value_set_string_take(map, "name",
+                             fl_value_new_string(row.name.c_str()));
+    fl_value_set_string_take(map, "isDirectory",
+                             fl_value_new_bool(row.is_directory));
     if (row.size_bytes >= 0) {
-      fl_value_set_string_take(map, "sizeBytes", fl_value_new_int(row.size_bytes));
+      fl_value_set_string_take(map, "sizeBytes",
+                               fl_value_new_int(row.size_bytes));
     } else {
       fl_value_set_string_take(map, "sizeBytes", fl_value_new_null());
     }
@@ -1005,9 +1021,8 @@ FlValue* BuildEntriesList(const std::filesystem::path& session_root,
   return list;
 }
 
-bool ReadFileBytes(const std::filesystem::path& file_path,
-                   std::vector<uint8_t>* out_bytes,
-                   std::string* error_out) {
+bool ReadFileBytes(const std::filesystem::path &file_path,
+                   std::vector<uint8_t> *out_bytes, std::string *error_out) {
   if (out_bytes == nullptr) {
     if (error_out != nullptr) {
       *error_out = "Output buffer pointer is null.";
@@ -1029,7 +1044,7 @@ bool ReadFileBytes(const std::filesystem::path& file_path,
   return true;
 }
 
-}  // namespace
+} // namespace
 
 struct _UsbSyncPlugin {
   GObject parent_instance;
@@ -1037,28 +1052,27 @@ struct _UsbSyncPlugin {
 
 G_DEFINE_TYPE(UsbSyncPlugin, usb_sync_plugin, g_object_get_type())
 
-static void usb_sync_plugin_handle_method_call(
-    UsbSyncPlugin* /*self*/,
-    FlMethodCall* method_call) {
-  const gchar* method = fl_method_call_get_name(method_call);
+static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
+                                               FlMethodCall *method_call) {
+  const gchar *method = fl_method_call_get_name(method_call);
 
   if (strcmp(method, "listDevices") == 0) {
-    FlValue* args = fl_method_call_get_args(method_call);
+    FlValue *args = fl_method_call_get_args(method_call);
     const DeviceFilter filter = ParseFilter(args);
     g_autoptr(FlValue) result = BuildDeviceList(filter);
     g_autoptr(FlMethodResponse) response =
         FL_METHOD_RESPONSE(fl_method_success_response_new(result));
     fl_method_call_respond(method_call, response, nullptr);
   } else if (strcmp(method, "openDevice") == 0) {
-    FlValue* args = fl_method_call_get_args(method_call);
+    FlValue *args = fl_method_call_get_args(method_call);
     const std::string device_id = ParseString(args, "deviceId");
     if (device_id.empty()) {
-      g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
-          fl_method_error_response_new(
-          "invalid_args", "Missing required argument: deviceId.", nullptr));
+      g_autoptr(FlMethodResponse) response =
+          FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "invalid_args", "Missing required argument: deviceId.", nullptr));
       fl_method_call_respond(method_call, response, nullptr);
     } else {
-      RunMethodCallAsync(method_call, [device_id]() -> FlMethodResponse* {
+      RunMethodCallAsync(method_call, [device_id]() -> FlMethodResponse * {
         const std::optional<UsbDeviceRecord> maybe_device =
             FindDeviceById(device_id);
         if (!maybe_device.has_value()) {
@@ -1076,7 +1090,8 @@ static void usb_sync_plugin_handle_method_call(
                 "mtp_mount_failed", mount_error.c_str(), nullptr));
           }
           session_root = *mount_path;
-        } else if (maybe_device->is_mounted && !maybe_device->mount_path.empty()) {
+        } else if (maybe_device->is_mounted &&
+                   !maybe_device->mount_path.empty()) {
           session_root = maybe_device->mount_path;
         } else {
           return FL_METHOD_RESPONSE(fl_method_error_response_new(
@@ -1098,125 +1113,129 @@ static void usb_sync_plugin_handle_method_call(
         }
 
         g_autoptr(FlValue) result = fl_value_new_map();
-        fl_value_set_string_take(
-            result, "sessionId", fl_value_new_string(session_id.c_str()));
-        fl_value_set_string_take(
-            result, "deviceId", fl_value_new_string(maybe_device->id.c_str()));
+        fl_value_set_string_take(result, "sessionId",
+                                 fl_value_new_string(session_id.c_str()));
+        fl_value_set_string_take(result, "deviceId",
+                                 fl_value_new_string(maybe_device->id.c_str()));
         return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
       });
     }
   } else if (strcmp(method, "listEntries") == 0) {
-    FlValue* args = fl_method_call_get_args(method_call);
+    FlValue *args = fl_method_call_get_args(method_call);
     const std::string session_id = ParseString(args, "sessionId");
     std::string requested_path = ParseString(args, "path");
     if (requested_path.empty()) {
       requested_path = "/";
     }
     if (session_id.empty()) {
-      g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
-          fl_method_error_response_new(
-          "invalid_args", "Missing required argument: sessionId.", nullptr));
+      g_autoptr(FlMethodResponse) response =
+          FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "invalid_args", "Missing required argument: sessionId.",
+              nullptr));
       fl_method_call_respond(method_call, response, nullptr);
     } else {
-      RunMethodCallAsync(method_call, [session_id, requested_path]() -> FlMethodResponse* {
-        std::filesystem::path session_root;
-        {
-          std::scoped_lock lock(g_sessions_mutex);
-          const auto session_it = g_sessions.find(session_id);
-          if (session_it == g_sessions.end()) {
-            return FL_METHOD_RESPONSE(fl_method_error_response_new(
-                "session_not_found", "Session does not exist or is closed.", nullptr));
-          }
-          session_root = session_it->second;
-        }
+      RunMethodCallAsync(
+          method_call, [session_id, requested_path]() -> FlMethodResponse * {
+            std::filesystem::path session_root;
+            {
+              std::scoped_lock lock(g_sessions_mutex);
+              const auto session_it = g_sessions.find(session_id);
+              if (session_it == g_sessions.end()) {
+                return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                    "session_not_found", "Session does not exist or is closed.",
+                    nullptr));
+              }
+              session_root = session_it->second;
+            }
 
-        std::filesystem::path directory_path;
-        std::string resolve_error;
-        if (!ResolveSessionPath(session_root,
-                                requested_path,
-                                &directory_path,
-                                &resolve_error)) {
-          return FL_METHOD_RESPONSE(fl_method_error_response_new(
-              "invalid_path", resolve_error.c_str(), nullptr));
-        }
+            std::filesystem::path directory_path;
+            std::string resolve_error;
+            if (!ResolveSessionPath(session_root, requested_path,
+                                    &directory_path, &resolve_error)) {
+              return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                  "invalid_path", resolve_error.c_str(), nullptr));
+            }
 
-        std::error_code ec;
-        if (!std::filesystem::exists(directory_path, ec) || ec) {
-          return FL_METHOD_RESPONSE(fl_method_error_response_new(
-              "path_not_found", "Requested path does not exist.", nullptr));
-        }
-        if (!std::filesystem::is_directory(directory_path, ec) || ec) {
-          return FL_METHOD_RESPONSE(fl_method_error_response_new(
-              "not_directory", "Requested path is not a directory.", nullptr));
-        }
+            std::error_code ec;
+            if (!std::filesystem::exists(directory_path, ec) || ec) {
+              return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                  "path_not_found", "Requested path does not exist.", nullptr));
+            }
+            if (!std::filesystem::is_directory(directory_path, ec) || ec) {
+              return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                  "not_directory", "Requested path is not a directory.",
+                  nullptr));
+            }
 
-        g_autoptr(FlValue) result = BuildEntriesList(session_root, directory_path);
-        return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
-      });
+            g_autoptr(FlValue) result =
+                BuildEntriesList(session_root, directory_path);
+            return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+          });
     }
   } else if (strcmp(method, "readBytes") == 0) {
-    FlValue* args = fl_method_call_get_args(method_call);
+    FlValue *args = fl_method_call_get_args(method_call);
     const std::string session_id = ParseString(args, "sessionId");
     const std::string requested_path = ParseString(args, "path");
     if (session_id.empty() || requested_path.empty()) {
-      g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
-          fl_method_error_response_new(
-          "invalid_args",
-          "Missing required arguments: sessionId and path.",
-          nullptr));
+      g_autoptr(FlMethodResponse) response =
+          FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "invalid_args", "Missing required arguments: sessionId and path.",
+              nullptr));
       fl_method_call_respond(method_call, response, nullptr);
     } else {
-      RunMethodCallAsync(method_call, [session_id, requested_path]() -> FlMethodResponse* {
-        std::filesystem::path session_root;
-        {
-          std::scoped_lock lock(g_sessions_mutex);
-          const auto session_it = g_sessions.find(session_id);
-          if (session_it == g_sessions.end()) {
-            return FL_METHOD_RESPONSE(fl_method_error_response_new(
-                "session_not_found", "Session does not exist or is closed.", nullptr));
-          }
-          session_root = session_it->second;
-        }
+      RunMethodCallAsync(
+          method_call, [session_id, requested_path]() -> FlMethodResponse * {
+            std::filesystem::path session_root;
+            {
+              std::scoped_lock lock(g_sessions_mutex);
+              const auto session_it = g_sessions.find(session_id);
+              if (session_it == g_sessions.end()) {
+                return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                    "session_not_found", "Session does not exist or is closed.",
+                    nullptr));
+              }
+              session_root = session_it->second;
+            }
 
-        std::filesystem::path file_path;
-        std::string resolve_error;
-        if (!ResolveSessionPath(session_root,
-                                requested_path,
-                                &file_path,
-                                &resolve_error)) {
-          return FL_METHOD_RESPONSE(fl_method_error_response_new(
-              "invalid_path", resolve_error.c_str(), nullptr));
-        }
+            std::filesystem::path file_path;
+            std::string resolve_error;
+            if (!ResolveSessionPath(session_root, requested_path, &file_path,
+                                    &resolve_error)) {
+              return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                  "invalid_path", resolve_error.c_str(), nullptr));
+            }
 
-        std::error_code ec;
-        if (!std::filesystem::exists(file_path, ec) || ec) {
-          return FL_METHOD_RESPONSE(fl_method_error_response_new(
-              "path_not_found", "Requested file does not exist.", nullptr));
-        }
-        if (!std::filesystem::is_regular_file(file_path, ec) || ec) {
-          return FL_METHOD_RESPONSE(fl_method_error_response_new(
-              "not_file", "Requested path is not a regular file.", nullptr));
-        }
+            std::error_code ec;
+            if (!std::filesystem::exists(file_path, ec) || ec) {
+              return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                  "path_not_found", "Requested file does not exist.", nullptr));
+            }
+            if (!std::filesystem::is_regular_file(file_path, ec) || ec) {
+              return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                  "not_file", "Requested path is not a regular file.",
+                  nullptr));
+            }
 
-        std::vector<uint8_t> bytes;
-        std::string read_error;
-        if (!ReadFileBytes(file_path, &bytes, &read_error)) {
-          return FL_METHOD_RESPONSE(fl_method_error_response_new(
-              "read_failed", read_error.c_str(), nullptr));
-        }
+            std::vector<uint8_t> bytes;
+            std::string read_error;
+            if (!ReadFileBytes(file_path, &bytes, &read_error)) {
+              return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                  "read_failed", read_error.c_str(), nullptr));
+            }
 
-        g_autoptr(FlValue) result =
-            fl_value_new_uint8_list(bytes.data(), bytes.size());
-        return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
-      });
+            g_autoptr(FlValue) result =
+                fl_value_new_uint8_list(bytes.data(), bytes.size());
+            return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+          });
     }
   } else if (strcmp(method, "closeSession") == 0) {
-    FlValue* args = fl_method_call_get_args(method_call);
+    FlValue *args = fl_method_call_get_args(method_call);
     const std::string session_id = ParseString(args, "sessionId");
     if (session_id.empty()) {
-      g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
-          fl_method_error_response_new(
-          "invalid_args", "Missing required argument: sessionId.", nullptr));
+      g_autoptr(FlMethodResponse) response =
+          FL_METHOD_RESPONSE(fl_method_error_response_new(
+              "invalid_args", "Missing required argument: sessionId.",
+              nullptr));
       fl_method_call_respond(method_call, response, nullptr);
     } else {
       {
@@ -1228,43 +1247,40 @@ static void usb_sync_plugin_handle_method_call(
       fl_method_call_respond(method_call, response, nullptr);
     }
   } else {
-    g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
-        fl_method_error_response_new(
-        "unimplemented", "Method is not implemented for Linux yet.", nullptr));
+    g_autoptr(FlMethodResponse) response =
+        FL_METHOD_RESPONSE(fl_method_error_response_new(
+            "unimplemented", "Method is not implemented for Linux yet.",
+            nullptr));
     fl_method_call_respond(method_call, response, nullptr);
   }
 }
 
-static void usb_sync_plugin_dispose(GObject* object) {
+static void usb_sync_plugin_dispose(GObject *object) {
   G_OBJECT_CLASS(usb_sync_plugin_parent_class)->dispose(object);
 }
 
-static void usb_sync_plugin_class_init(UsbSyncPluginClass* klass) {
+static void usb_sync_plugin_class_init(UsbSyncPluginClass *klass) {
   G_OBJECT_CLASS(klass)->dispose = usb_sync_plugin_dispose;
 }
 
-static void usb_sync_plugin_init(UsbSyncPlugin* self) {}
+static void usb_sync_plugin_init(UsbSyncPlugin *self) {}
 
-static void method_call_cb(
-    FlMethodChannel* channel,
-    FlMethodCall* method_call,
-    gpointer user_data) {
-  UsbSyncPlugin* plugin = USB_SYNC_PLUGIN(user_data);
+static void method_call_cb(FlMethodChannel *channel, FlMethodCall *method_call,
+                           gpointer user_data) {
+  UsbSyncPlugin *plugin = USB_SYNC_PLUGIN(user_data);
   usb_sync_plugin_handle_method_call(plugin, method_call);
 }
 
-void usb_sync_plugin_register_with_registrar(FlPluginRegistrar* registrar) {
-  UsbSyncPlugin* plugin = USB_SYNC_PLUGIN(
-      g_object_new(usb_sync_plugin_get_type(), nullptr));
+void usb_sync_plugin_register_with_registrar(FlPluginRegistrar *registrar) {
+  UsbSyncPlugin *plugin =
+      USB_SYNC_PLUGIN(g_object_new(usb_sync_plugin_get_type(), nullptr));
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   g_autoptr(FlMethodChannel) channel =
       fl_method_channel_new(fl_plugin_registrar_get_messenger(registrar),
-                            "usb_mtp_client",
-                            FL_METHOD_CODEC(codec));
-  fl_method_channel_set_method_call_handler(channel, method_call_cb,
-                                            g_object_ref(plugin),
-                                            g_object_unref);
+                            "usb_mtp_client", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      channel, method_call_cb, g_object_ref(plugin), g_object_unref);
 
   g_object_unref(plugin);
 }
