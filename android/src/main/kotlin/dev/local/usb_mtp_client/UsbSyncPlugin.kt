@@ -119,7 +119,7 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
             .mapNotNull { device ->
                 val transports = detectMtpTransports(device)
                 if (transports.isEmpty()) {
-                    continue
+                    return@mapNotNull null
                 }
                 val capabilities = detectCapabilities(transports)
                 if (!matchesFilter(device, filter, transports, capabilities)) {
