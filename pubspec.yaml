@@ -7,6 +7,12 @@ environment:
   sdk: ^3.9.2
   flutter: ">=3.22.0"
 
+# Keep optional backends as separate packages.  Apps only bring in a backend
+# when they explicitly depend on its package.
+workspace:
+  - example
+  - packages/usb_mtp_client_mtp_rs
+
 dependencies:
   flutter:
     sdk: flutter
