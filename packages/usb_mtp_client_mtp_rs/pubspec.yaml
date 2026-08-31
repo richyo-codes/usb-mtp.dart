@@ -1,0 +1,36 @@
+name: usb_mtp_client_mtp_rs
+description: Direct USB MTP backend for usb_mtp_client, powered by dart_mtp_rs.
+version: 0.1.0
+publish_to: "none"
+
+environment:
+  sdk: ^3.12.2
+  flutter: ">=3.22.0"
+
+resolution: workspace
+
+dependencies:
+  dart_mtp_rs:
+    git:
+      url: https://github.com/richyo-codes/dart-mtp-rs.git
+      # Pin to a GitHub-reachable revision; this package is not on pub.dev yet.
+      ref: 150d4b9df3b59053b17d251129a0f4673b2ead98
+  flutter:
+    sdk: flutter
+  usb_mtp_client: ^0.1.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    implements: usb_mtp_client
+    platforms:
+      linux:
+        dartPluginClass: MtpRsUsbSync
+        fileName: usb_mtp_client_mtp_rs.dart
+      macos:
+        dartPluginClass: MtpRsUsbSync
+        fileName: usb_mtp_client_mtp_rs.dart
