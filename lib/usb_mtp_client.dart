@@ -1,5 +1,6 @@
 export "src/models.dart";
 export "src/usb_sync_exception.dart";
+export "usb_mtp_client_platform_interface.dart";
 
 import "dart:typed_data";
 
