@@ -19,6 +19,19 @@ Platform status:
 - macOS: planned; see [macOS support plan](docs/macos-support.md)
 - Example app: implemented and used for manual UI testing
 
+## Optional direct MTP backend
+
+The repository also contains `packages/usb_mtp_client_mtp_rs`, an optional
+Linux/macOS implementation backed by
+[`dart_mtp_rs`](https://github.com/richyo-codes/dart-mtp-rs). It talks directly
+to MTP over USB, so it does not require a GVFS or KDE KIO mount. Add that
+package only in applications that need the direct backend; it registers itself
+on Linux and macOS.
+
+On Linux, another MTP client such as Dolphin/KIO must not already own the
+device. On macOS, `ptpcamerad` or Android File Transfer may similarly claim
+the device first.
+
 Designed usage:
 - app code can filter MTP devices by VID/PID, product name, or manufacturer
 - package stays vendor-agnostic across USB MTP devices
