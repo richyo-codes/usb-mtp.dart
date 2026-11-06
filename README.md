@@ -50,4 +50,22 @@ Windows verification:
 
 Linux desktop support:
 - GNOME/GVFS mounts are detected and can be opened through `gio`
+- Unmounted vendor-specific MTP devices are recognized through libudev's
+  `ID_MTP_DEVICE=1` property, in addition to USB class 06. Discovery only reads
+  sysfs/udev metadata; it does not claim USB interfaces or mount/unmount devices.
+  Missing libudev or udev rules retains class-06/existing-mount fallback behavior.
 - KDE's `kio-mtp` exposes an `mtp:/` virtual path rather than a stable POSIX mount path, so it is not yet supported directly; see [Linux MTP backend plan](docs/linux-mtp-backends.md)
+
+Linux discovery regression checks (no Flutter SDK or device required):
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Werror linux/test/mtp_device_discovery_test.cc -ldl -o /tmp/mtp-discovery-test
+/tmp/mtp-discovery-test
+```
+
+Optional read-only hardware check: run the same executable with the device sysfs
+path, for example `/tmp/mtp-discovery-test /sys/bus/usb/devices/7-1`. It reports
+udev classification and detection without opening an MTP session. In the example
+app, verify that an unmounted watch appears, then explicitly open it to test the
+existing GVfs mount flow. Refresh after unplugging and verify already-mounted
+devices still appear. Do not force-unmount a session owned by another program.

@@ -1,4 +1,5 @@
 #include "include/usb_mtp_client/usb_sync_plugin.h"
+#include "mtp_device_discovery.h"
 
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
@@ -266,47 +267,6 @@ bool IsKdeSession() {
          ToLower(desktop).find("kde") != std::string::npos;
 }
 
-bool IsMtpDevice(const std::filesystem::path &device_path,
-                 const std::string &device_name) {
-
-  std::string device_class_raw;
-  if (ReadTrimmedFile(device_path / "bDeviceClass", &device_class_raw)) {
-    int device_class = 0;
-    if (ParseHexInt(device_class_raw, &device_class)) {
-      if (device_class == 0x06) {
-        return true;
-      }
-    }
-  }
-
-  std::error_code ec;
-  for (const auto &child :
-       std::filesystem::directory_iterator(device_path, ec)) {
-    if (ec) {
-      break;
-    }
-    const std::string child_name = child.path().filename().string();
-    if (child_name.rfind(device_name + ":", 0) != 0) {
-      continue;
-    }
-
-    std::string interface_class_raw;
-    if (!ReadTrimmedFile(child.path() / "bInterfaceClass",
-                         &interface_class_raw)) {
-      continue;
-    }
-
-    int interface_class = 0;
-    if (!ParseHexInt(interface_class_raw, &interface_class)) {
-      continue;
-    }
-    if (interface_class == 0x06) {
-      return true;
-    }
-  }
-
-  return false;
-}
 
 std::set<std::string> DetectCapabilities() {
   std::set<std::string> capabilities{kCapabilityEnumerate};
@@ -728,6 +688,7 @@ EnsureMtpMountPath(const UsbDeviceRecord &device, bool allow_mount,
 
 std::vector<UsbDeviceRecord> EnumerateDevices() {
   std::vector<UsbDeviceRecord> devices;
+  usb_mtp::UdevMtpProbe udev;
   const std::filesystem::path root("/sys/bus/usb/devices");
   std::error_code ec;
   for (const auto &entry : std::filesystem::directory_iterator(root, ec)) {
@@ -770,7 +731,8 @@ std::vector<UsbDeviceRecord> EnumerateDevices() {
       ParseDecInt(dev_raw, &dev_num);
     }
 
-    const bool is_mtp = IsMtpDevice(device_path, device_name);
+    const bool is_mtp = usb_mtp::IsMtpDevice(
+        device_path, device_name, udev.IsMtp(device_path));
     std::set<std::string> transports;
     std::set<std::string> capabilities;
 
