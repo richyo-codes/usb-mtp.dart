@@ -7,6 +7,7 @@
 #include <portabledevicetypes.h>
 #include <propvarutil.h>
 #include <windows.h>
+#include <PortableDevice.h>
 #include <wrl/client.h>
 
 #include <algorithm>

@@ -36,7 +36,6 @@ target_link_libraries(${PLUGIN_NAME} PRIVATE
   ole32
   oleaut32
   portabledeviceguids
-  portabledeviceids
   propsys
 )
 
