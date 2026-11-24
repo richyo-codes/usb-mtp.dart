@@ -1,0 +1,49 @@
+name: Publish Dart package
+
+on:
+  push:
+    tags: ['dart-v[0-9]+.[0-9]+.[0-9]+', 'dart-v[0-9]+.[0-9]+.[0-9]+-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check package version against tag
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version: //p' pubspec.yaml)
+          if [[ -z "$version" || "$GITHUB_REF_NAME" != "dart-v$version" ]]; then
+            echo "Expected tag dart-v$version, got $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+      - uses: ./.github/actions/setup-flutter
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter pub publish --dry-run
+
+  publish:
+    if: >-
+      github.server_url == 'https://github.com' &&
+      github.repository == 'richyo-codes/usb-mtp.dart' &&
+      github.event_name == 'push'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: pub.dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-flutter
+      - run: flutter pub get --enforce-lockfile
+      - uses: dart-lang/setup-dart@v1
+      - run: flutter pub publish --force

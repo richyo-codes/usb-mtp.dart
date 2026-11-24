@@ -1,0 +1,13 @@
+# A root .pubignore replaces the root .gitignore for package archives.
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+generated_plugin_registrant.dart
+generated_plugin_registrant.h
+generated_plugin_registrant.cc
+generated_plugins.cmake
+GeneratedPluginRegistrant.swift
+/dist/
+/tools/

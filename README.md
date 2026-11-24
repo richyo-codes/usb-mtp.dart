@@ -16,7 +16,7 @@ Platform status:
 - Linux: implemented and tested most thoroughly with GNOME/GVFS; KDE KIO is not yet a direct backend
 - Android: implemented, basic compile/runtime validation only
 - Windows: implemented, compile/runtime validation still pending
-- macOS: planned; see [macOS support plan](docs/macos-support.md)
+- macOS: planned; see [macOS support plan](doc/macos-support.md)
 - Example app: implemented and used for manual UI testing
 
 ## Optional direct MTP backend
@@ -54,7 +54,7 @@ Linux desktop support:
   `ID_MTP_DEVICE=1` property, in addition to USB class 06. Discovery only reads
   sysfs/udev metadata; it does not claim USB interfaces or mount/unmount devices.
   Missing libudev or udev rules retains class-06/existing-mount fallback behavior.
-- KDE's `kio-mtp` exposes an `mtp:/` virtual path rather than a stable POSIX mount path, so it is not yet supported directly; see [Linux MTP backend plan](docs/linux-mtp-backends.md)
+- KDE's `kio-mtp` exposes an `mtp:/` virtual path rather than a stable POSIX mount path, so it is not yet supported directly; see [Linux MTP backend plan](doc/linux-mtp-backends.md)
 
 Linux discovery regression checks (no Flutter SDK or device required):
 
@@ -104,3 +104,22 @@ and desktop libraries on the target system. Building on Ubuntu 22.04 provides
 an older glibc baseline, but does not certify every Linux distribution. These
 builds do not exercise physical USB hardware; Garmin permission, discovery,
 and file-transfer checks remain manual.
+
+## Publishing the Dart package
+
+From a clean checkout, run `flutter pub publish --dry-run` at the repository
+root and review the archive. Publish the first version of `usb_mtp_client`
+interactively with `flutter pub publish`.
+
+For later versions, configure automated GitHub Actions publishing on the
+package's pub.dev Admin tab. Use `richyo-codes/usb-mtp.dart` as the GitHub
+repository, `dart-v{{version}}` as the tag pattern, and `pub.dev` as the
+required GitHub environment.
+Update the root pubspec and changelog, then push the matching `dart-vX.Y.Z`
+tag to GitHub. You can dispatch **Publish Dart package** manually to
+validate a checkout. The `v*` tags continue to build example app artifacts.
+
+The workspace includes the optional `usb_mtp_client_mtp_rs` backend for local
+development. Publishing the core package installs only its own dependencies.
+The optional backend stays unpublished while its `dart_mtp_rs` dependency
+uses Git.
