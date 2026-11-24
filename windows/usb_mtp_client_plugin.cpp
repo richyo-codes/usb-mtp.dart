@@ -505,9 +505,18 @@ bool IsMtpDevice(const std::wstring& device_id) {
   if (FAILED(hr) || protocol == nullptr) {
     return false;
   }
-  const std::string protocol_value = ToLowerAscii(WideToUtf8(protocol));
+  std::string protocol_name = ToLowerAscii(WideToUtf8(protocol));
+  // Protocol values may carry a version suffix, e.g. "mtp: 1.00".
+  const size_t sep = protocol_name.find(':');
+  if (sep != std::string::npos) {
+    protocol_name = protocol_name.substr(0, sep);
+  }
+  while (!protocol_name.empty() &&
+         (protocol_name.back() == ' ' || protocol_name.back() == '\t')) {
+    protocol_name.pop_back();
+  }
   CoTaskMemFree(protocol);
-  return protocol_value == "mtp";
+  return protocol_name == "mtp";
 }
 
 std::vector<UsbDeviceRecord> EnumerateDevices() {
