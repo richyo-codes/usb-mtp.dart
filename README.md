@@ -69,3 +69,38 @@ udev classification and detection without opening an MTP session. In the example
 app, verify that an unmounted watch appears, then explicitly open it to test the
 existing GVfs mount flow. Refresh after unplugging and verify already-mounted
 devices still appear. Do not force-unmount a session owned by another program.
+
+## CI and release packages
+
+CI runs on pull requests, pushes to `main`/`master`, and manual dispatch. It
+analyzes the workspace, runs the plugin and example tests, and checks Linux
+USB discovery before building release-mode example apps on native runners:
+
+| Target | Runner | Download |
+| --- | --- | --- |
+| Linux x64 | Ubuntu 22.04 | `.tar.gz` containing the complete Flutter bundle |
+| Windows x64 | Windows Server 2022 | `.zip` containing the runner, DLLs, and data |
+| Android | Ubuntu with Java 17 | Universal `.apk` |
+
+All jobs use the Flutter revision in
+[the setup action](.github/actions/setup-flutter/action.yml), pinned to match
+the development SDK and the lockfile's Dart requirement. Update that revision
+and `pubspec.lock` together. Dependency installation enforces the lockfile.
+Analysis fails on warnings and errors; informational SDK deprecations are
+reported without failing the build.
+
+Each filename includes the platform, architecture, and one version computed
+with `git describe --always --tags --dirty`. Downloads are available as workflow
+artifacts through the existing GitHub/Gitea-compatible uploader. CI artifacts
+are retained for 7 days. Pushing a `v*` tag, or manually running **Release
+packages** on the desired ref, runs the same checks and builds with 30-day
+artifact retention. This distributes example app bundles; it does not create a
+repository Release page or publish packages to pub.dev or an app store.
+Individual platform build workflows can also be dispatched manually.
+
+The Android APK currently uses the example app's debug signing key, even in
+release mode; it is for device testing. Linux bundles require compatible GTK 3
+and desktop libraries on the target system. Building on Ubuntu 22.04 provides
+an older glibc baseline, but does not certify every Linux distribution. These
+builds do not exercise physical USB hardware; Garmin permission, discovery,
+and file-transfer checks remain manual.

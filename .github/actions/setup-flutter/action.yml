@@ -1,0 +1,10 @@
+name: Set up project Flutter
+description: Install the same Flutter revision for validation and every build target.
+runs:
+  using: composite
+  steps:
+    # Match the development SDK; the lockfile requires Dart >=3.13.0.
+    - uses: subosito/flutter-action@v2
+      with:
+        channel: main
+        flutter-version: 6e79542b39c1859158abf6f288c963bf0f855aab

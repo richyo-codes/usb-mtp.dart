@@ -2,44 +2,51 @@ name: Build Example Windows
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      artifact-version:
+        description: Version computed by the calling workflow
+        type: string
+        default: ""
+      retention-days:
+        description: Artifact retention period
+        type: number
+        default: 7
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: windows-latest
-    permissions:
-      contents: read
-
-    env:
-      BUILD_MODE: release
-
+    timeout-minutes: 45
+    runs-on: windows-2022
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          lfs: true
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+        uses: ./.github/actions/setup-flutter
+
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
 
       - name: Compute artifact version
+        env:
+          REQUESTED_VERSION: ${{ inputs.artifact-version }}
         shell: bash
-        run: echo "ARTIFACT_VERSION=$(./tools/artifact_version.sh)" >> "$GITHUB_ENV"
+        run: |
+          version="${REQUESTED_VERSION:-$(./tools/artifact_version.sh)}"
+          echo "ARTIFACT_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Install example dependencies
         working-directory: example
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Build Windows example bundle
         working-directory: example
-        run: flutter build windows --release
+        run: flutter build windows --release --no-pub
 
       - name: Package Windows artifact
         run: ./tools/package_windows_example.ps1 -ArtifactVersion $env:ARTIFACT_VERSION
@@ -47,9 +54,8 @@ jobs:
       - name: Upload Windows artifact
         uses: richnetdesign/git-artifact-upload@v2
         with:
-          name: windows-x64
+          name: usb_mtp_client_example-windows-x64-${{ env.ARTIFACT_VERSION }}
           version: ${{ env.ARTIFACT_VERSION }}
-          filename: usb_mtp_client_example-windows-x64-${{ env.ARTIFACT_VERSION }}.zip
           path: dist/usb_mtp_client_example-windows-x64-${{ env.ARTIFACT_VERSION }}.zip
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ inputs.retention-days || 7 }}
