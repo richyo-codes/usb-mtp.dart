@@ -177,3 +177,26 @@ UsbDeviceEventType _eventTypeFromString(String value) {
       return UsbDeviceEventType.changed;
   }
 }
+
+/// Byte counts for a download. The total may be unknown.
+class UsbTransferProgress {
+  const UsbTransferProgress(this.bytesCopied, this.totalBytes);
+
+  final int bytesCopied;
+  final int? totalBytes;
+}
+
+/// A download in progress. Completion yields the byte count after saving.
+class UsbFileTransfer {
+  const UsbFileTransfer({
+    required this.progress,
+    required this.completed,
+    required this.cancel,
+  });
+
+  final Stream<UsbTransferProgress> progress;
+  final Future<int> completed;
+
+  /// Requests cancellation. Await [completed] for the actual outcome.
+  final Future<void> Function() cancel;
+}

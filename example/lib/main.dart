@@ -1,3 +1,6 @@
+import "dart:async";
+
+import "package:file_selector/file_selector.dart";
 import "package:flutter/material.dart";
 import "package:usb_mtp_client/usb_mtp_client.dart";
 
@@ -176,6 +179,8 @@ class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
   bool _opening = true;
   bool _loadingEntries = false;
   String? _readingPath;
+  UsbFileTransfer? _transfer;
+  UsbTransferProgress? _progress;
   String? _errorText;
   UsbSession? _session;
   String _currentPath = "/";
@@ -189,6 +194,10 @@ class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
 
   @override
   void dispose() {
+    final transfer = _transfer;
+    if (transfer != null) {
+      unawaited(transfer.cancel().catchError((Object _) {}));
+    }
     final String? sessionId = _session?.sessionId;
     if (sessionId != null) {
       UsbSync.closeSession(sessionId: sessionId);
@@ -207,6 +216,7 @@ class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
         deviceId: widget.device.id,
       );
       if (!mounted) {
+        await UsbSync.closeSession(sessionId: session.sessionId);
         return;
       }
       setState(() {
@@ -265,6 +275,67 @@ class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
           _loadingEntries = false;
         });
       }
+    }
+  }
+
+  Future<void> _saveFile(UsbEntry entry) async {
+    final session = _session;
+    if (session == null || _readingPath != null) return;
+    setState(() => _readingPath = entry.path);
+
+    StreamSubscription<UsbTransferProgress>? subscription;
+    try {
+      final location = await getSaveLocation(suggestedName: entry.name);
+      if (!mounted || location == null) return;
+      final transfer = UsbSync.copyFile(
+        sessionId: session.sessionId,
+        path: entry.path,
+        destinationPath: location.path,
+      );
+      setState(() => _transfer = transfer);
+      subscription = transfer.progress.listen(
+        (progress) {
+          if (mounted) setState(() => _progress = progress);
+        },
+        onError: (Object _) {
+          // The copy method reports the outcome even if progress is unavailable.
+        },
+      );
+      final bytes = await transfer.completed;
+      if (mounted) {
+        _showTransferMessage("Saved $bytes bytes to ${location.path}");
+      }
+    } catch (error) {
+      if (mounted) {
+        _showTransferMessage(
+          error is UsbSyncException && error.code == "cancelled"
+              ? "Download cancelled"
+              : "Save failed: $error",
+        );
+      }
+    } finally {
+      await subscription?.cancel();
+      if (mounted) {
+        setState(() {
+          _readingPath = null;
+          _transfer = null;
+          _progress = null;
+        });
+      }
+    }
+  }
+
+  void _showTransferMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _cancelTransfer() async {
+    try {
+      await _transfer?.cancel();
+    } catch (error) {
+      if (mounted) _showTransferMessage("Cancel failed: $error");
     }
   }
 
@@ -398,12 +469,26 @@ class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
                               : Icons.description_outlined,
                         ),
                         title: Text(entry.name),
-                        subtitle: SelectableText(entry.path),
+                        subtitle:
+                            _readingPath == entry.path && _transfer != null
+                            ? Text(
+                                "${_progress?.bytesCopied ?? 0}"
+                                "${_progress?.totalBytes == null ? '' : ' / ${_progress!.totalBytes}'} bytes",
+                              )
+                            : SelectableText(entry.path),
                         trailing: entry.isDirectory
                             ? const Icon(Icons.chevron_right)
+                            : _readingPath == entry.path && _transfer != null
+                            ? IconButton(
+                                onPressed: _cancelTransfer,
+                                icon: const Icon(Icons.close),
+                                tooltip: "Cancel download",
+                              )
                             : IconButton(
                                 onPressed: _readingPath == null
-                                    ? () => _readFile(entry)
+                                    ? () => UsbSync.supportsFileCopy
+                                          ? _saveFile(entry)
+                                          : _readFile(entry)
                                     : null,
                                 icon: _readingPath == entry.path
                                     ? const SizedBox(
@@ -414,7 +499,9 @@ class _DeviceBrowserScreenState extends State<DeviceBrowserScreen> {
                                         ),
                                       )
                                     : const Icon(Icons.download_outlined),
-                                tooltip: "Read bytes",
+                                tooltip: UsbSync.supportsFileCopy
+                                    ? "Save file"
+                                    : "Read bytes",
                               ),
                         onTap: () {
                           if (entry.isDirectory) {

@@ -1,26 +1,33 @@
 #include "usb_mtp_client_plugin.h"
 
+#include <PortableDevice.h>
 #include <flutter/encodable_value.h>
+#include <flutter/event_channel.h>
+#include <flutter/event_stream_handler_functions.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 #include <portabledeviceapi.h>
 #include <portabledevicetypes.h>
 #include <propvarutil.h>
 #include <windows.h>
-#include <PortableDevice.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cwctype>
+#include <deque>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -80,8 +87,8 @@ struct SessionState {
   std::vector<StorageRoot> storage_roots;
 };
 
-std::unordered_map<std::string, SessionState> g_sessions;
-uint64_t g_next_session_ordinal = 1;
+thread_local std::unordered_map<std::string, SessionState> g_sessions;
+thread_local uint64_t g_next_session_ordinal = 1;
 
 std::string WideToUtf8(const std::wstring& value) {
   if (value.empty()) {
@@ -962,7 +969,7 @@ void UsbSyncPlugin::RegisterWithRegistrar(
           registrar->messenger(), "usb_mtp_client",
           &flutter::StandardMethodCodec::GetInstance());
 
-  auto plugin = std::make_unique<UsbSyncPlugin>();
+  auto plugin = std::make_unique<UsbSyncPlugin>(registrar->messenger());
 
   channel->SetMethodCallHandler(
       [plugin_pointer = plugin.get()](const auto& call, auto result) {
@@ -972,22 +979,223 @@ void UsbSyncPlugin::RegisterWithRegistrar(
   registrar->AddPlugin(std::move(plugin));
 }
 
-UsbSyncPlugin::UsbSyncPlugin() {
-  const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  com_initialized_ = SUCCEEDED(hr) || hr == S_FALSE;
-}
+struct UsbSyncPlugin::Worker {
+  using Task = std::function<void()>;
+  static constexpr UINT kDeliver = WM_APP + 1;
+  HWND window = nullptr;
+  std::mutex mutex;
+  std::condition_variable ready;
+  std::deque<Task> jobs;
+  std::deque<Task> replies;
+  bool stopping = false;
+  bool com_initialized = false;
+  std::thread thread;
+  std::unordered_map<std::string, std::shared_ptr<std::atomic_bool>> transfers;
+  std::unique_ptr<flutter::EventSink<EncodableValue>> sink;
+  flutter::EventChannel<EncodableValue> progress;
 
-UsbSyncPlugin::~UsbSyncPlugin() {
-  g_sessions.clear();
-  if (com_initialized_) {
-    CoUninitialize();
+  explicit Worker(flutter::BinaryMessenger *messenger)
+      : progress(messenger, "usb_mtp_client/progress",
+                 &flutter::StandardMethodCodec::GetInstance()) {
+    WNDCLASSW klass{};
+    klass.lpfnWndProc = WindowProc;
+    klass.hInstance = GetModuleHandleW(nullptr);
+    klass.lpszClassName = L"UsbMtpClientWorker";
+    RegisterClassW(&klass);
+    window = CreateWindowExW(0, klass.lpszClassName, L"", 0, 0, 0, 0, 0,
+                             HWND_MESSAGE, nullptr, klass.hInstance, this);
+    if (!window)
+      return;
+    progress.SetStreamHandler(std::make_unique<
+                              flutter::StreamHandlerFunctions<EncodableValue>>(
+        [this](const EncodableValue *, auto events)
+            -> std::unique_ptr<flutter::StreamHandlerError<EncodableValue>> {
+          sink = std::move(events);
+          return nullptr;
+        },
+        [this](const EncodableValue *)
+            -> std::unique_ptr<flutter::StreamHandlerError<EncodableValue>> {
+          sink.reset();
+          return nullptr;
+        }));
+    thread = std::thread([this] {
+      com_initialized =
+          SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+      for (;;) {
+        Task task;
+        {
+          std::unique_lock<std::mutex> lock(mutex);
+          ready.wait(lock, [this] { return stopping || !jobs.empty(); });
+          if (stopping)
+            break;
+          task = std::move(jobs.front());
+          jobs.pop_front();
+        }
+        task();
+      }
+      g_sessions.clear();
+      if (com_initialized)
+        CoUninitialize();
+    });
   }
-}
+
+  ~Worker() {
+    for (auto &transfer : transfers)
+      transfer.second->store(true);
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      stopping = true;
+    }
+    ready.notify_one();
+    if (thread.joinable())
+      thread.join();
+    if (window) {
+      progress.SetStreamHandler(nullptr);
+      DestroyWindow(window);
+    }
+  }
+
+  static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam,
+                                     LPARAM lparam) {
+    if (message == WM_NCCREATE) {
+      const auto *create = reinterpret_cast<const CREATESTRUCTW *>(lparam);
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                        reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+    if (message == kDeliver) {
+      auto *self =
+          reinterpret_cast<Worker *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+      std::deque<Task> pending;
+      {
+        std::lock_guard<std::mutex> lock(self->mutex);
+        pending.swap(self->replies);
+      }
+      for (auto &task : pending)
+        task();
+      return 0;
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+
+  void Reply(Task task) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (stopping)
+      return;
+    const bool schedule = replies.empty();
+    replies.push_back(std::move(task));
+    if (schedule)
+      PostMessageW(window, kDeliver, 0, 0);
+  }
+
+  struct Result : flutter::MethodResult<EncodableValue> {
+    Worker *worker;
+    std::shared_ptr<flutter::MethodResult<EncodableValue>> target;
+    std::string transfer_id;
+
+    Result(Worker *owner, decltype(target) result, std::string id)
+        : worker(owner), target(std::move(result)), transfer_id(std::move(id)) {
+    }
+
+    void
+    Complete(std::function<void(flutter::MethodResult<EncodableValue> &)> fn) {
+      worker->Reply([owner = worker, result = target, id = transfer_id,
+                     fn = std::move(fn)] {
+        if (!id.empty())
+          owner->transfers.erase(id);
+        fn(*result);
+      });
+    }
+
+    void SuccessInternal(const EncodableValue *value) override {
+      Complete([copy = value ? std::optional<EncodableValue>(*value)
+                             : std::nullopt](auto &result) {
+        if (copy)
+          result.Success(*copy);
+        else
+          result.Success();
+      });
+    }
+
+    void ErrorInternal(const std::string &code, const std::string &message,
+                       const EncodableValue *details) override {
+      Complete([code, message,
+                copy = details ? std::optional<EncodableValue>(*details)
+                               : std::nullopt](auto &result) {
+        if (copy)
+          result.Error(code, message, *copy);
+        else
+          result.Error(code, message);
+      });
+    }
+
+    void NotImplementedInternal() override {
+      Complete([](auto &result) { result.NotImplemented(); });
+    }
+  };
+};
+
+UsbSyncPlugin::UsbSyncPlugin(flutter::BinaryMessenger *messenger)
+    : worker_(std::make_unique<Worker>(messenger)) {}
+
+UsbSyncPlugin::~UsbSyncPlugin() = default;
 
 void UsbSyncPlugin::HandleMethodCall(
-    const flutter::MethodCall<EncodableValue>& method_call,
+    const flutter::MethodCall<EncodableValue> &call,
     std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
-  if (!com_initialized_) {
+  if (!worker_->window) {
+    result->Error("worker_init_failed",
+                  "Unable to start the Windows MTP worker.");
+    return;
+  }
+  const auto *args =
+      call.arguments() ? std::get_if<EncodableMap>(call.arguments()) : nullptr;
+  const std::string method = call.method_name();
+  std::string id;
+  std::shared_ptr<std::atomic_bool> cancelled;
+  if (method == "copyFile" || method == "cancelTransfer") {
+    id = args ? ParseString(FindMapValue(*args, "transferId")) : "";
+    if (id.empty()) {
+      result->Error("invalid_args", "Missing transferId.");
+      return;
+    }
+    const auto existing = worker_->transfers.find(id);
+    if (method == "cancelTransfer") {
+      if (existing != worker_->transfers.end())
+        existing->second->store(true);
+      result->Success();
+      return;
+    }
+    if (existing != worker_->transfers.end()) {
+      result->Error("invalid_args", "Transfer ID is already active.");
+      return;
+    }
+    cancelled = std::make_shared<std::atomic_bool>(false);
+    worker_->transfers.emplace(id, cancelled);
+  }
+  auto arguments = call.arguments()
+                       ? std::optional<EncodableValue>(*call.arguments())
+                       : std::nullopt;
+  std::shared_ptr<flutter::MethodResult<EncodableValue>> target(
+      std::move(result));
+  {
+    std::lock_guard<std::mutex> lock(worker_->mutex);
+    worker_->jobs.push_back([this, method, arguments, target, id, cancelled] {
+      RunMethod(flutter::MethodCall<EncodableValue>(
+                    method, arguments
+                                ? std::make_unique<EncodableValue>(*arguments)
+                                : nullptr),
+                std::make_unique<Worker::Result>(worker_.get(), target, id),
+                cancelled);
+    });
+  }
+  worker_->ready.notify_one();
+}
+
+void UsbSyncPlugin::RunMethod(
+    const flutter::MethodCall<EncodableValue> &method_call,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result,
+    const std::shared_ptr<std::atomic_bool> &cancelled) {
+  if (!worker_->com_initialized) {
     result->Error("com_init_failed",
                   "Unable to initialize COM for Windows portable device access.");
     return;
@@ -1115,6 +1323,207 @@ void UsbSyncPlugin::HandleMethodCall(
     }
 
     result->Success(EncodableValue(entries));
+    return;
+  }
+
+  if (method_call.method_name() == "copyFile") {
+    if (!args_map || !cancelled) {
+      result->Error("invalid_args", "Missing transfer arguments.");
+      return;
+    }
+    const auto argument = [&](const char *key) {
+      return ParseString(FindMapValue(*args_map, key));
+    };
+    const auto id = argument("transferId");
+    const auto path = argument("path");
+    const auto destination = argument("destinationPath");
+    const auto *overwrite_value = FindMapValue(*args_map, "overwrite");
+    const auto *overwrite =
+        overwrite_value ? std::get_if<bool>(overwrite_value) : nullptr;
+    if (path.empty() || destination.empty() ||
+        destination.find('\0') != std::string::npos ||
+        destination.size() > 32767) {
+      result->Error("invalid_args", "Invalid source or destination path.");
+      return;
+    }
+    const int wide_size =
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, destination.data(),
+                            static_cast<int>(destination.size()), nullptr, 0);
+    if (wide_size == 0) {
+      result->Error("invalid_args", "Invalid UTF-8 destination.");
+      return;
+    }
+    std::wstring target(wide_size, L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, destination.data(),
+                        static_cast<int>(destination.size()), target.data(),
+                        wide_size);
+    const auto is_separator = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+    const bool drive_absolute = target.size() >= 3 &&
+                                ((target[0] >= L'A' && target[0] <= L'Z') ||
+                                 (target[0] >= L'a' && target[0] <= L'z')) &&
+                                target[1] == L':' && is_separator(target[2]);
+    const bool unc_absolute = target.size() > 2 && is_separator(target[0]) &&
+                              is_separator(target[1]) && target[2] != L'.' &&
+                              target[2] != L'?';
+    if ((!drive_absolute && !unc_absolute) || is_separator(target.back()) ||
+        target.find(L':', drive_absolute ? 2 : 0) != std::wstring::npos) {
+      result->Error("invalid_args", "An absolute local file path is required.");
+      return;
+    }
+    std::wstring absolute(32768, L'\0');
+    const DWORD length =
+        GetFullPathNameW(target.c_str(), static_cast<DWORD>(absolute.size()),
+                         absolute.data(), nullptr);
+    if (length == 0 || length >= absolute.size()) {
+      result->Error("invalid_args", "Unable to resolve the destination path.");
+      return;
+    }
+    absolute.resize(length);
+    if (cancelled->load()) {
+      result->Error("cancelled", "Transfer cancelled.");
+      return;
+    }
+    const auto session = g_sessions.find(argument("sessionId"));
+    if (session == g_sessions.end()) {
+      result->Error("session_not_found",
+                    "Session does not exist or is closed.");
+      return;
+    }
+    const auto node = ResolvePath(session->second, path);
+    if (!node || node->is_directory) {
+      result->Error("invalid_path", "Source is not a file.");
+      return;
+    }
+    ComPtr<IPortableDeviceResources> resources;
+    ComPtr<IStream> stream;
+    DWORD optimal = 0;
+    HRESULT hr = session->second.content->Transfer(&resources);
+    if (SUCCEEDED(hr)) {
+      hr = resources->GetStream(node->object_id_wide.c_str(),
+                                WPD_RESOURCE_DEFAULT, STGM_READ, &optimal,
+                                &stream);
+    }
+    if (FAILED(hr) || !stream) {
+      result->Error("read_failed",
+                    HResultMessage(hr, "Unable to open source."));
+      return;
+    }
+    GUID guid;
+    wchar_t suffix[40];
+    if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, suffix, 40)) {
+      result->Error("write_failed", "Unable to generate a temporary filename.");
+      return;
+    }
+    const auto temp = absolute.substr(0, absolute.find_last_of(L"\\/") + 1) +
+                      L".usb-mtp-" + suffix + L".part";
+    HANDLE output = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr,
+                                CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (output == INVALID_HANDLE_VALUE) {
+      result->Error("write_failed", "Unable to create temporary output.",
+                    EncodableValue(static_cast<int64_t>(GetLastError())));
+      return;
+    }
+    struct TemporaryOutput {
+      HANDLE handle;
+      const std::wstring &path;
+      bool committed = false;
+      void Close() {
+        if (handle != INVALID_HANDLE_VALUE) {
+          CloseHandle(handle);
+          handle = INVALID_HANDLE_VALUE;
+        }
+      }
+      ~TemporaryOutput() {
+        Close();
+        if (!committed)
+          DeleteFileW(path.c_str());
+      }
+    } temporary{output, temp};
+
+    std::vector<uint8_t> buffer(
+        optimal ? (std::min)(optimal, DWORD{1024 * 1024}) : 64 * 1024);
+    int64_t copied = 0;
+    auto last_progress = std::chrono::steady_clock::time_point{};
+    const auto report = [&] {
+      worker_->Reply(
+          [worker = worker_.get(), id, copied, total = node->size_bytes] {
+            if (!worker->sink)
+              return;
+            EncodableMap event{
+                {EncodableValue("transferId"), EncodableValue(id)},
+                {EncodableValue("bytesCopied"), EncodableValue(copied)},
+                {EncodableValue("totalBytes"),
+                 total ? EncodableValue(*total) : EncodableValue()},
+            };
+            worker->sink->Success(EncodableValue(event));
+          });
+    };
+    const auto fail = [&](const char *code, const std::string &message,
+                          DWORD error = 0) {
+      temporary.Close();
+      if (DeleteFileW(temp.c_str()))
+        temporary.committed = true;
+      result->Error(code, message, EncodableValue(static_cast<int64_t>(error)));
+    };
+    for (;;) {
+      if (cancelled->load()) {
+        fail("cancelled", "Transfer cancelled.");
+        return;
+      }
+      ULONG read = 0;
+      hr =
+          stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &read);
+      if (FAILED(hr)) {
+        fail("read_failed", HResultMessage(hr, "Unable to read source."));
+        return;
+      }
+      for (DWORD offset = 0; offset < read;) {
+        DWORD written = 0;
+        if (!WriteFile(output, buffer.data() + offset, read - offset, &written,
+                       nullptr) ||
+            written == 0) {
+          fail("write_failed", "Unable to write temporary output.",
+               GetLastError());
+          return;
+        }
+        offset += written;
+      }
+      copied += read;
+      const auto now = std::chrono::steady_clock::now();
+      if (now - last_progress >= std::chrono::milliseconds(100)) {
+        report();
+        last_progress = now;
+      }
+      if (read == 0 || hr == S_FALSE)
+        break;
+    }
+    if (node->size_bytes && copied != *node->size_bytes) {
+      fail("read_failed", "Source size differs from the bytes received.");
+      return;
+    }
+    if (!FlushFileBuffers(output)) {
+      fail("write_failed", "Unable to flush temporary output.", GetLastError());
+      return;
+    }
+    temporary.Close();
+    if (cancelled->load()) {
+      fail("cancelled", "Transfer cancelled.");
+      return;
+    }
+    if (!MoveFileExW(temp.c_str(), absolute.c_str(),
+                     overwrite && *overwrite ? MOVEFILE_REPLACE_EXISTING : 0)) {
+      const DWORD error = GetLastError();
+      const bool exists =
+          error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS;
+      fail(exists ? "destination_exists" : "write_failed",
+           exists ? "Destination already exists."
+                  : "Unable to finalize output.",
+           error);
+      return;
+    }
+    temporary.committed = true;
+    report();
+    result->Success(EncodableValue(copied));
     return;
   }
 

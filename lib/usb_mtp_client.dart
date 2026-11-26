@@ -43,6 +43,23 @@ class UsbSync {
     return UsbSyncPlatform.instance.readBytes(sessionId: sessionId, path: path);
   }
 
+  static bool get supportsFileCopy => UsbSyncPlatform.instance.supportsFileCopy;
+
+  /// Saves a device file to an absolute local path.
+  ///
+  /// An existing destination is preserved unless [overwrite] is explicitly set.
+  static UsbFileTransfer copyFile({
+    required String sessionId,
+    required String path,
+    required String destinationPath,
+    bool overwrite = false,
+  }) => UsbSyncPlatform.instance.copyFile(
+    sessionId: sessionId,
+    path: path,
+    destinationPath: destinationPath,
+    overwrite: overwrite,
+  );
+
   static Future<void> closeSession({required String sessionId}) {
     return UsbSyncPlatform.instance.closeSession(sessionId: sessionId);
   }

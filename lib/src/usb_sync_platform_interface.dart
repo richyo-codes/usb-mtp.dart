@@ -23,13 +23,9 @@ abstract class UsbSyncPlatform extends PlatformInterface {
     UsbFilter filter = const UsbFilter(),
   });
 
-  Stream<UsbDeviceEvent> watchDevices({
-    UsbFilter filter = const UsbFilter(),
-  });
+  Stream<UsbDeviceEvent> watchDevices({UsbFilter filter = const UsbFilter()});
 
-  Future<UsbSession> openDevice({
-    required String deviceId,
-  });
+  Future<UsbSession> openDevice({required String deviceId});
 
   Future<List<UsbEntry>> listEntries({
     required String sessionId,
@@ -41,7 +37,14 @@ abstract class UsbSyncPlatform extends PlatformInterface {
     required String path,
   });
 
-  Future<void> closeSession({
+  bool get supportsFileCopy => false;
+
+  UsbFileTransfer copyFile({
     required String sessionId,
-  });
+    required String path,
+    required String destinationPath,
+    bool overwrite = false,
+  }) => throw UnsupportedError("File copy is unavailable on this backend.");
+
+  Future<void> closeSession({required String sessionId});
 }

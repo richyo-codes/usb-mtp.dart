@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 
 import "models.dart";
@@ -149,6 +150,73 @@ class MethodChannelUsbSync extends UsbSyncPlatform {
       <String, Object?>{"sessionId": sessionId, "path": path},
     );
     return data ?? Uint8List(0);
+  }
+
+  static int _nextTransfer = 0;
+  static final Stream<dynamic> _progress = const EventChannel(
+    "usb_mtp_client/progress",
+  ).receiveBroadcastStream();
+
+  @override
+  bool get supportsFileCopy =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+  @override
+  UsbFileTransfer copyFile({
+    required String sessionId,
+    required String path,
+    required String destinationPath,
+    bool overwrite = false,
+  }) {
+    if (!supportsFileCopy) {
+      throw UnsupportedError("File copy is unavailable on this backend.");
+    }
+    final id = "${++_nextTransfer}";
+    final progress = StreamController<UsbTransferProgress>.broadcast();
+    final subscription = _progress.listen((dynamic event) {
+      if (event is Map && event["transferId"] == id) {
+        progress.add(
+          UsbTransferProgress(
+            event["bytesCopied"] as int,
+            event["totalBytes"] as int?,
+          ),
+        );
+      }
+    }, onError: progress.addError);
+
+    Future<int> copy() async {
+      try {
+        final bytes = await _channel.invokeMethod<int>("copyFile", {
+          "transferId": id,
+          "sessionId": sessionId,
+          "path": path,
+          "destinationPath": destinationPath,
+          "overwrite": overwrite,
+        });
+        if (bytes == null) {
+          throw const UsbSyncException(
+            code: "null_response",
+            message: "copyFile returned no byte count.",
+          );
+        }
+        return bytes;
+      } on PlatformException catch (error) {
+        throw UsbSyncException(
+          code: error.code,
+          message: error.message ?? "File copy failed.",
+        );
+      } finally {
+        unawaited(subscription.cancel());
+        unawaited(progress.close());
+      }
+    }
+
+    return UsbFileTransfer(
+      progress: progress.stream,
+      completed: copy(),
+      cancel: () =>
+          _channel.invokeMethod<void>("cancelTransfer", {"transferId": id}),
+    );
   }
 
   @override
