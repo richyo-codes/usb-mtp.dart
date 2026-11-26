@@ -37,6 +37,9 @@ abstract class UsbSyncPlatform extends PlatformInterface {
     required String path,
   });
 
+  /// Enables backend diagnostics when the implementation supports them.
+  Future<void> setDebugLogging(bool enabled) async {}
+
   bool get supportsFileCopy => false;
 
   UsbFileTransfer copyFile({

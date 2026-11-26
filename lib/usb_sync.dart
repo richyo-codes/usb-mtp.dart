@@ -43,6 +43,12 @@ class UsbSync {
     return UsbSyncPlatform.instance.readBytes(sessionId: sessionId, path: path);
   }
 
+  /// Toggles plugin debug output. It is off by default.
+  ///
+  /// Applies process-wide on Linux. Other bundled backends ignore this call.
+  static Future<void> setDebugLogging(bool enabled) =>
+      UsbSyncPlatform.instance.setDebugLogging(enabled);
+
   static bool get supportsFileCopy => UsbSyncPlatform.instance.supportsFileCopy;
 
   /// Saves a device file to an absolute local path.

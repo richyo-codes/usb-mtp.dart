@@ -435,8 +435,12 @@ std::string Pad4Hex(int value) {
   return stream.str();
 }
 
+std::atomic_bool g_debug_logging{false};
+
 void DebugLog(const std::string &message) {
-  g_printerr("[usb_mtp_client/linux] %s\n", message.c_str());
+  if (g_debug_logging.load(std::memory_order_relaxed)) {
+    g_printerr("[usb_mtp_client/linux] %s\n", message.c_str());
+  }
 }
 
 std::string DescribeDevice(const UsbDeviceRecord &device) {
@@ -1075,7 +1079,17 @@ static void usb_sync_plugin_handle_method_call(UsbSyncPlugin *self,
   auto *worker = self->worker;
   const gchar *method = fl_method_call_get_name(method_call);
 
-  if (strcmp(method, "listDevices") == 0) {
+  if (strcmp(method, "setDebugLogging") == 0) {
+    FlValue *enabled = fl_method_call_get_args(method_call);
+    if (!enabled || fl_value_get_type(enabled) != FL_VALUE_TYPE_BOOL) {
+      fl_method_call_respond_error(method_call, "invalid_args",
+                                   "Expected a boolean.", nullptr, nullptr);
+      return;
+    }
+    g_debug_logging.store(fl_value_get_bool(enabled),
+                          std::memory_order_relaxed);
+    fl_method_call_respond_success(method_call, nullptr, nullptr);
+  } else if (strcmp(method, "listDevices") == 0) {
     FlValue *args = fl_method_call_get_args(method_call);
     const DeviceFilter filter = ParseFilter(args);
     worker->Run(method_call, [filter] {

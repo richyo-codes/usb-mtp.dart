@@ -58,6 +58,11 @@ Linux desktop support:
   Missing libudev or udev rules retains class-06/existing-mount fallback behavior.
 - KDE's `kio-mtp` exposes an `mtp:/` virtual path rather than a stable POSIX mount path, so it is not yet supported directly; see [Linux MTP backend plan](doc/linux-mtp-backends.md)
 
+Linux discovery and mount diagnostics are off by default. To enable them,
+call `await UsbSync.setDebugLogging(true)` before listing or watching devices.
+Call it with `false` to quiet the plugin again. Operation errors still reach
+the caller.
+
 Linux discovery regression checks (no Flutter SDK or device required):
 
 ```sh

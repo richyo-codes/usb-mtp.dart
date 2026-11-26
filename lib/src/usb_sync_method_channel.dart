@@ -152,6 +152,13 @@ class MethodChannelUsbSync extends UsbSyncPlatform {
     return data ?? Uint8List(0);
   }
 
+  @override
+  Future<void> setDebugLogging(bool enabled) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
+      await _channel.invokeMethod<void>("setDebugLogging", enabled);
+    }
+  }
+
   static int _nextTransfer = 0;
   static final Stream<dynamic> _progress = const EventChannel(
     "usb_mtp_client/progress",
