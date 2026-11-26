@@ -159,7 +159,9 @@ class MethodChannelUsbSync extends UsbSyncPlatform {
 
   @override
   bool get supportsFileCopy =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
 
   @override
   UsbFileTransfer copyFile({

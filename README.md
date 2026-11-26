@@ -41,7 +41,9 @@ Example app:
 - `flutter run -d windows`, `flutter run -d linux`, or `flutter run -d android`
 - refresh the MTP device list after connecting a phone in File transfer mode
 - open a device session and browse storage roots and directories
-- select a small file or use its download action to verify `readBytes`; the app shows its byte count and full device path
+- select a small file to verify `readBytes`; the app shows its byte count and full device path
+- use the save action on Windows or on Linux with the default GVFS backend to
+  stream a file to a new destination with progress and cancellation
 
 Windows verification:
 - enable File transfer on a connected Android device, then run `flutter run -d windows` from `example/`

@@ -1,5 +1,6 @@
 #include "include/usb_mtp_client/usb_sync_plugin.h"
 #include "mtp_device_discovery.h"
+#include "mtp_file_copy.h"
 
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
@@ -8,14 +9,17 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iomanip>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <regex>
@@ -59,46 +63,97 @@ struct UsbDeviceRecord {
   std::string mount_path;
 };
 
-std::map<std::string, std::filesystem::path> g_sessions;
-std::mutex g_sessions_mutex;
 std::atomic<uint64_t> g_next_session_id{1};
 
-struct AsyncMethodCallResponse {
-  FlMethodCall *method_call;
-  FlMethodResponse *response;
-};
-
-gboolean CompleteAsyncMethodCallResponse(gpointer data) {
-  auto *pending = static_cast<AsyncMethodCallResponse *>(data);
-  fl_method_call_respond(pending->method_call, pending->response, nullptr);
-  g_object_unref(pending->method_call);
-  g_object_unref(pending->response);
-  delete pending;
-  return G_SOURCE_REMOVE;
+template <typename T> std::shared_ptr<T> Ref(T *object) {
+  return std::shared_ptr<T>(static_cast<T *>(g_object_ref(object)),
+                            [](T *value) { g_object_unref(value); });
 }
 
-void RespondMethodCallAsync(FlMethodCall *method_call,
-                            FlMethodResponse *response) {
-  auto *pending = new AsyncMethodCallResponse{
-      FL_METHOD_CALL(g_object_ref(method_call)),
-      FL_METHOD_RESPONSE(g_object_ref(response)),
-  };
-  g_main_context_invoke(nullptr, CompleteAsyncMethodCallResponse, pending);
+void PostToMain(std::function<void()> task) {
+  g_idle_add_full(
+      G_PRIORITY_DEFAULT,
+      [](gpointer data) -> gboolean {
+        (*static_cast<std::function<void()> *>(data))();
+        return G_SOURCE_REMOVE;
+      },
+      new std::function<void()>(std::move(task)),
+      [](gpointer data) { delete static_cast<std::function<void()> *>(data); });
 }
 
-template <typename WorkFn>
-void RunMethodCallAsync(FlMethodCall *method_call, WorkFn work) {
-  g_object_ref(method_call);
-  std::thread([method_call, work = std::move(work)]() mutable {
-    g_autoptr(FlMethodResponse) response = work();
-    if (response == nullptr) {
-      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
-          "internal_error", "USB method call failed.", nullptr));
+struct DeviceWorker {
+  std::map<std::string, std::filesystem::path> sessions;
+  std::map<std::string, std::shared_ptr<std::atomic_bool>> transfers;
+  std::shared_ptr<FlEventChannel> progress;
+  std::shared_ptr<std::atomic_bool> alive =
+      std::make_shared<std::atomic_bool>(true);
+  std::mutex mutex;
+  std::condition_variable ready;
+  std::deque<std::function<void()>> jobs;
+  bool stopping = false;
+  std::thread thread{[this] {
+    for (;;) {
+      std::function<void()> job;
+      {
+        std::unique_lock lock(mutex);
+        ready.wait(lock, [this] { return stopping || !jobs.empty(); });
+        if (stopping)
+          return;
+        job = std::move(jobs.front());
+        jobs.pop_front();
+      }
+      job();
     }
-    RespondMethodCallAsync(method_call, response);
-    g_object_unref(method_call);
-  }).detach();
-}
+  }};
+
+  ~DeviceWorker() {
+    alive->store(false);
+    for (auto &entry : transfers)
+      entry.second->store(true);
+    {
+      std::scoped_lock lock(mutex);
+      stopping = true;
+    }
+    ready.notify_one();
+    thread.join();
+  }
+
+  void Run(FlMethodCall *call, std::function<FlMethodResponse *()> work,
+           std::string transfer_id = {}) {
+    {
+      std::scoped_lock lock(mutex);
+      jobs.emplace_back([this, call = Ref(call), work = std::move(work),
+                         transfer_id = std::move(transfer_id)] {
+        std::shared_ptr<FlMethodResponse> response(
+            work(), [](FlMethodResponse *value) { g_object_unref(value); });
+        PostToMain([this, alive = alive, call, response, transfer_id] {
+          if (!alive->load())
+            return;
+          if (!transfer_id.empty())
+            transfers.erase(transfer_id);
+          fl_method_call_respond(call.get(), response.get(), nullptr);
+        });
+      });
+    }
+    ready.notify_one();
+  }
+
+  void SendProgress(const std::string &id, int64_t copied,
+                    std::optional<int64_t> total) {
+    PostToMain([alive = alive, channel = progress, id, copied, total] {
+      if (!alive->load())
+        return;
+      g_autoptr(FlValue) event = fl_value_new_map();
+      fl_value_set_string_take(event, "transferId",
+                               fl_value_new_string(id.c_str()));
+      fl_value_set_string_take(event, "bytesCopied", fl_value_new_int(copied));
+      fl_value_set_string_take(event, "totalBytes",
+                               total ? fl_value_new_int(*total)
+                                     : fl_value_new_null());
+      fl_event_channel_send(channel.get(), event, nullptr, nullptr);
+    });
+  }
+};
 
 std::string ToLower(const std::string &value) {
   std::string output = value;
@@ -1010,21 +1065,23 @@ bool ReadFileBytes(const std::filesystem::path &file_path,
 
 struct _UsbSyncPlugin {
   GObject parent_instance;
+  DeviceWorker *worker;
 };
 
 G_DEFINE_TYPE(UsbSyncPlugin, usb_sync_plugin, g_object_get_type())
 
-static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
+static void usb_sync_plugin_handle_method_call(UsbSyncPlugin *self,
                                                FlMethodCall *method_call) {
+  auto *worker = self->worker;
   const gchar *method = fl_method_call_get_name(method_call);
 
   if (strcmp(method, "listDevices") == 0) {
     FlValue *args = fl_method_call_get_args(method_call);
     const DeviceFilter filter = ParseFilter(args);
-    g_autoptr(FlValue) result = BuildDeviceList(filter);
-    g_autoptr(FlMethodResponse) response =
-        FL_METHOD_RESPONSE(fl_method_success_response_new(result));
-    fl_method_call_respond(method_call, response, nullptr);
+    worker->Run(method_call, [filter] {
+      g_autoptr(FlValue) result = BuildDeviceList(filter);
+      return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+    });
   } else if (strcmp(method, "openDevice") == 0) {
     FlValue *args = fl_method_call_get_args(method_call);
     const std::string device_id = ParseString(args, "deviceId");
@@ -1034,7 +1091,7 @@ static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
               "invalid_args", "Missing required argument: deviceId.", nullptr));
       fl_method_call_respond(method_call, response, nullptr);
     } else {
-      RunMethodCallAsync(method_call, [device_id]() -> FlMethodResponse * {
+      worker->Run(method_call, [worker, device_id]() -> FlMethodResponse * {
         const std::optional<UsbDeviceRecord> maybe_device =
             FindDeviceById(device_id);
         if (!maybe_device.has_value()) {
@@ -1069,10 +1126,7 @@ static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
         }
 
         const std::string session_id = NextSessionId(maybe_device->id);
-        {
-          std::scoped_lock lock(g_sessions_mutex);
-          g_sessions[session_id] = session_root;
-        }
+        worker->sessions[session_id] = session_root;
 
         g_autoptr(FlValue) result = fl_value_new_map();
         fl_value_set_string_take(result, "sessionId",
@@ -1096,13 +1150,13 @@ static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
               nullptr));
       fl_method_call_respond(method_call, response, nullptr);
     } else {
-      RunMethodCallAsync(
-          method_call, [session_id, requested_path]() -> FlMethodResponse * {
+      worker->Run(
+          method_call,
+          [worker, session_id, requested_path]() -> FlMethodResponse * {
             std::filesystem::path session_root;
             {
-              std::scoped_lock lock(g_sessions_mutex);
-              const auto session_it = g_sessions.find(session_id);
-              if (session_it == g_sessions.end()) {
+              const auto session_it = worker->sessions.find(session_id);
+              if (session_it == worker->sessions.end()) {
                 return FL_METHOD_RESPONSE(fl_method_error_response_new(
                     "session_not_found", "Session does not exist or is closed.",
                     nullptr));
@@ -1145,13 +1199,13 @@ static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
               nullptr));
       fl_method_call_respond(method_call, response, nullptr);
     } else {
-      RunMethodCallAsync(
-          method_call, [session_id, requested_path]() -> FlMethodResponse * {
+      worker->Run(
+          method_call,
+          [worker, session_id, requested_path]() -> FlMethodResponse * {
             std::filesystem::path session_root;
             {
-              std::scoped_lock lock(g_sessions_mutex);
-              const auto session_it = g_sessions.find(session_id);
-              if (session_it == g_sessions.end()) {
+              const auto session_it = worker->sessions.find(session_id);
+              if (session_it == worker->sessions.end()) {
                 return FL_METHOD_RESPONSE(fl_method_error_response_new(
                     "session_not_found", "Session does not exist or is closed.",
                     nullptr));
@@ -1190,6 +1244,78 @@ static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
             return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
           });
     }
+  } else if (strcmp(method, "copyFile") == 0 ||
+             strcmp(method, "cancelTransfer") == 0) {
+    FlValue *args = fl_method_call_get_args(method_call);
+    const auto id = ParseString(args, "transferId");
+    const auto existing = worker->transfers.find(id);
+    const auto respond = [&](const char *error, const char *message) {
+      g_autoptr(FlMethodResponse) response =
+          error ? FL_METHOD_RESPONSE(
+                      fl_method_error_response_new(error, message, nullptr))
+                : FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+      fl_method_call_respond(method_call, response, nullptr);
+    };
+    if (id.empty()) {
+      respond("invalid_args", "Missing transferId.");
+      return;
+    }
+    if (strcmp(method, "cancelTransfer") == 0) {
+      if (existing != worker->transfers.end())
+        existing->second->store(true);
+      respond(nullptr, nullptr);
+      return;
+    }
+    const auto session_id = ParseString(args, "sessionId");
+    const auto path = ParseString(args, "path");
+    const std::filesystem::path destination =
+        ParseString(args, "destinationPath");
+    if (existing != worker->transfers.end() || session_id.empty() ||
+        path.empty() || !destination.is_absolute() ||
+        !destination.has_filename() || destination.filename() == "." ||
+        destination.filename() == "..") {
+      respond("invalid_args", "Invalid transfer ID, session or path.");
+      return;
+    }
+    FlValue *overwrite_value = fl_value_lookup_string(args, "overwrite");
+    const bool overwrite =
+        overwrite_value &&
+        fl_value_get_type(overwrite_value) == FL_VALUE_TYPE_BOOL &&
+        fl_value_get_bool(overwrite_value);
+    auto cancelled = std::make_shared<std::atomic_bool>(false);
+    worker->transfers.emplace(id, cancelled);
+    worker->Run(
+        method_call,
+        [worker, session_id, path, destination, id, overwrite,
+         cancelled]() -> FlMethodResponse * {
+          const auto session = worker->sessions.find(session_id);
+          if (session == worker->sessions.end()) {
+            return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                "session_not_found", "Session does not exist or is closed.",
+                nullptr));
+          }
+          std::filesystem::path source;
+          std::string error;
+          if (!ResolveSessionPath(session->second, path, &source, &error)) {
+            return FL_METHOD_RESPONSE(fl_method_error_response_new(
+                "invalid_path", error.c_str(), nullptr));
+          }
+          const auto copied = usb_mtp::CopyFile(
+              source, destination, overwrite, *cancelled,
+              [worker, &id](int64_t bytes, std::optional<int64_t> total) {
+                worker->SendProgress(id, bytes, total);
+              });
+          if (copied.error) {
+            const char *message = copied.system_error
+                                      ? g_strerror(copied.system_error)
+                                      : "File copy did not complete.";
+            return FL_METHOD_RESPONSE(
+                fl_method_error_response_new(copied.error, message, nullptr));
+          }
+          g_autoptr(FlValue) result = fl_value_new_int(copied.bytes);
+          return FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+        },
+        id);
   } else if (strcmp(method, "closeSession") == 0) {
     FlValue *args = fl_method_call_get_args(method_call);
     const std::string session_id = ParseString(args, "sessionId");
@@ -1200,13 +1326,10 @@ static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
               nullptr));
       fl_method_call_respond(method_call, response, nullptr);
     } else {
-      {
-        std::scoped_lock lock(g_sessions_mutex);
-        g_sessions.erase(session_id);
-      }
-      g_autoptr(FlMethodResponse) response =
-          FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
-      fl_method_call_respond(method_call, response, nullptr);
+      worker->Run(method_call, [worker, session_id] {
+        worker->sessions.erase(session_id);
+        return FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+      });
     }
   } else {
     g_autoptr(FlMethodResponse) response =
@@ -1218,6 +1341,8 @@ static void usb_sync_plugin_handle_method_call(UsbSyncPlugin * /*self*/,
 }
 
 static void usb_sync_plugin_dispose(GObject *object) {
+  g_clear_pointer(&USB_SYNC_PLUGIN(object)->worker,
+                  [](DeviceWorker *worker) { delete worker; });
   G_OBJECT_CLASS(usb_sync_plugin_parent_class)->dispose(object);
 }
 
@@ -1225,7 +1350,9 @@ static void usb_sync_plugin_class_init(UsbSyncPluginClass *klass) {
   G_OBJECT_CLASS(klass)->dispose = usb_sync_plugin_dispose;
 }
 
-static void usb_sync_plugin_init(UsbSyncPlugin *self) {}
+static void usb_sync_plugin_init(UsbSyncPlugin *self) {
+  self->worker = new DeviceWorker();
+}
 
 static void method_call_cb(FlMethodChannel *channel, FlMethodCall *method_call,
                            gpointer user_data) {
@@ -1241,6 +1368,11 @@ void usb_sync_plugin_register_with_registrar(FlPluginRegistrar *registrar) {
   g_autoptr(FlMethodChannel) channel =
       fl_method_channel_new(fl_plugin_registrar_get_messenger(registrar),
                             "usb_mtp_client", FL_METHOD_CODEC(codec));
+  g_autoptr(FlEventChannel) progress =
+      fl_event_channel_new(fl_plugin_registrar_get_messenger(registrar),
+                           "usb_mtp_client/progress", FL_METHOD_CODEC(codec));
+  plugin->worker->progress = Ref(progress);
+
   fl_method_channel_set_method_call_handler(
       channel, method_call_cb, g_object_ref(plugin), g_object_unref);
 
