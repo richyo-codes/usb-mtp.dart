@@ -15,6 +15,12 @@ substring of the device name or id.
 ''';
 
 Future<void> main(List<String> args) async {
+  // Allows `flutter run` (which cannot forward app arguments on Windows)
+  // to run a command via: --dart-define=mtp_cli_args="list"
+  const envArgs = String.fromEnvironment('mtp_cli_args');
+  if (args.isEmpty && envArgs.isNotEmpty) {
+    args = envArgs.split(RegExp(r'\s+')).where((a) => a.isNotEmpty).toList();
+  }
   if (args.isEmpty || args.contains('help') || args.contains('--help') ||
       args.contains('-h')) {
     print(_usage);
@@ -42,8 +48,9 @@ Future<void> main(List<String> args) async {
   } on FormatException catch (e) {
     stderr.writeln('error: ${e.message}');
     exit(1);
-  } catch (e) {
+  } catch (e, stackTrace) {
     stderr.writeln('error: $e');
+    stderr.writeln(stackTrace);
     exit(1);
   }
   exit(0);
