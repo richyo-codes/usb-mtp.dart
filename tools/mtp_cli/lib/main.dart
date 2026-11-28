@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
 import 'package:usb_mtp_client/usb_mtp_client.dart';
 
 const _usage = '''
@@ -15,6 +16,8 @@ substring of the device name or id.
 ''';
 
 Future<void> main(List<String> args) async {
+  // Method channels require an initialized binding even in a console-only app.
+  WidgetsFlutterBinding.ensureInitialized();
   // Allows `flutter run` (which cannot forward app arguments on Windows)
   // to run a command via: --dart-define=mtp_cli_args="list"
   const envArgs = String.fromEnvironment('mtp_cli_args');
