@@ -11,10 +11,12 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
       - name: Check package version against tag
         if: github.event_name == 'push'
         shell: bash
@@ -24,9 +26,21 @@ jobs:
             echo "Expected tag dart-v$version, got $GITHUB_REF_NAME" >&2
             exit 1
           fi
+          grep -Fxq "## $version" CHANGELOG.md
       - uses: ./.github/actions/setup-flutter
       - run: flutter pub get --enforce-lockfile
       - run: flutter pub publish --dry-run
+      - name: Create package archive
+        run: flutter pub publish --to-archive="$RUNNER_TEMP/usb_mtp_client.tar.gz"
+      - name: Store package archive
+        if: github.server_url == 'https://github.com'
+        uses: actions/upload-artifact@v4
+        with:
+          name: usb-mtp-package
+          path: ${{ runner.temp }}/usb_mtp_client.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   publish:
     if: >-
@@ -35,15 +49,14 @@ jobs:
       github.event_name == 'push'
     needs: validate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: pub.dev
     permissions:
-      contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-flutter
-      - run: flutter pub get --enforce-lockfile
+          name: usb-mtp-package
+          path: ${{ runner.temp }}
       - uses: dart-lang/setup-dart@v1
-      - run: flutter pub publish --force
+      - run: dart pub publish --from-archive="$RUNNER_TEMP/usb_mtp_client.tar.gz" --force

@@ -114,17 +114,23 @@ and file-transfer checks remain manual.
 
 ## Publishing the Dart package
 
-From a clean checkout, run `flutter pub publish --dry-run` at the repository
-root and review the archive. Publish the first version of `usb_mtp_client`
+Before releasing, verify the Windows example on an MTP device. Check
+discovery, a large download, cancellation, and preservation of an existing
+destination. From a clean checkout of that revision, review
+`flutter pub publish --dry-run`. A package owner publishes the first version
 interactively with `flutter pub publish`.
 
-For later versions, configure automated GitHub Actions publishing on the
-package's pub.dev Admin tab. Use `richyo-codes/usb-mtp.dart` as the GitHub
-repository, `dart-v{{version}}` as the tag pattern, and `pub.dev` as the
-required GitHub environment.
-Update the root pubspec and changelog, then push the matching `dart-vX.Y.Z`
-tag to GitHub. You can dispatch **Publish Dart package** manually to
-validate a checkout. The `v*` tags continue to build example app artifacts.
+For subsequent releases, create the GitHub Actions environment `pub.dev`
+and enable GitHub Actions publishing on the package's pub.dev Admin tab. Use
+`richyo-codes/usb-mtp.dart` as the repository, `dart-v{{version}}` as the tag
+pattern, and `pub.dev` as the required environment. If using required
+reviewers, approve publishing after the Windows checks pass.
+
+Update the root pubspec and changelog and push the matching `dart-vX.Y.Z`
+tag to GitHub. The workflow validates and archives the package before
+the publishing job receives OIDC access. A manual run validates the selected
+revision and produces a downloadable archive. App builds continue to use
+the separate `v*` tags.
 
 The workspace includes the optional `usb_mtp_client_mtp_rs` backend for local
 development. Publishing the core package installs only its own dependencies.
