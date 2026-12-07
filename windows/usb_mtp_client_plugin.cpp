@@ -10,6 +10,7 @@
 #include <portabledevicetypes.h>
 #include <propvarutil.h>
 #include <windows.h>
+#include <PortableDevice.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -85,6 +86,7 @@ struct SessionState {
   ComPtr<IPortableDevice> device;
   ComPtr<IPortableDeviceContent> content;
   std::vector<StorageRoot> storage_roots;
+  std::unordered_map<std::string, std::unordered_map<std::string, ResolvedNode>> listed_files;
 };
 
 thread_local std::unordered_map<std::string, SessionState> g_sessions;
@@ -913,14 +915,26 @@ std::optional<UsbDeviceRecord> FindDeviceById(const std::string& device_id) {
 
 std::vector<uint8_t> ReadObjectBytes(IPortableDeviceContent* content,
                                      const std::wstring& object_id,
-                                     std::string* error_out) {
+                                     std::string* error_out,
+                                     EncodableMap* details) {
   std::vector<uint8_t> bytes;
+  const auto report_failure = [&](const char* operation, HRESULT hr) {
+    std::ostringstream message;
+    message << operation << " failed (HRESULT 0x" << std::hex << std::uppercase
+            << static_cast<uint32_t>(hr) << ")";
+    const auto description = HResultMessage(hr, "");
+    if (!description.empty()) {
+      message << ": " << description;
+    }
+    *error_out = message.str();
+    *details = {{EncodableValue("operation"), EncodableValue(operation)},
+                {EncodableValue("hresult"), EncodableValue(
+                    static_cast<int64_t>(static_cast<uint32_t>(hr)))}};
+  };
   ComPtr<IPortableDeviceResources> resources;
   HRESULT hr = content->Transfer(&resources);
   if (FAILED(hr)) {
-    if (error_out != nullptr) {
-      *error_out = HResultMessage(hr, "Unable to access portable device resources.");
-    }
+    report_failure("IPortableDeviceContent::Transfer", hr);
     return bytes;
   }
 
@@ -929,9 +943,7 @@ std::vector<uint8_t> ReadObjectBytes(IPortableDeviceContent* content,
   hr = resources->GetStream(object_id.c_str(), WPD_RESOURCE_DEFAULT, STGM_READ,
                             &optimal_buffer_size, &stream);
   if (FAILED(hr)) {
-    if (error_out != nullptr) {
-      *error_out = HResultMessage(hr, "Unable to open object read stream.");
-    }
+    report_failure("IPortableDeviceResources::GetStream", hr);
     return bytes;
   }
 
@@ -942,9 +954,7 @@ std::vector<uint8_t> ReadObjectBytes(IPortableDeviceContent* content,
     ULONG read = 0;
     hr = stream->Read(buffer.data(), chunk_size, &read);
     if (FAILED(hr)) {
-      if (error_out != nullptr) {
-        *error_out = HResultMessage(hr, "Unable to read bytes from object stream.");
-      }
+      report_failure("IStream::Read", hr);
       bytes.clear();
       return bytes;
     }
@@ -1315,9 +1325,14 @@ void UsbSyncPlugin::RunMethod(
         entries.emplace_back(BuildEntryMap(root_node));
       }
     } else {
+      auto& files = session_it->second.listed_files[node->path];
+      files.clear();
       for (const auto& child :
            ListChildren(session_it->second.content.Get(), node->object_id_wide,
                         node->path)) {
+        if (!child.is_directory) {
+          files.emplace(child.name, child);
+        }
         entries.emplace_back(BuildEntryMap(child));
       }
     }
@@ -1549,21 +1564,42 @@ void UsbSyncPlugin::RunMethod(
       return;
     }
 
-    const auto node = ResolvePath(session_it->second, requested_path);
-    if (!node.has_value() || node->is_directory) {
-      result->Error("invalid_path", "Path is not a file: " + NormalizePath(requested_path));
+    auto& session = session_it->second;
+    const auto path = NormalizePath(requested_path);
+    const auto slash = path.find_last_of('/');
+    const auto parent = path.substr(0, slash);
+    const auto name = path.substr(slash + 1);
+    auto& files = session.listed_files[parent];
+    const auto cached = files.find(name);
+    const bool used_cache = cached != files.end();
+    auto node = used_cache ? std::optional<ResolvedNode>(cached->second)
+                           : ResolvePath(session, path);
+    if (!node || node->is_directory) {
+      result->Error("invalid_path", "Path is not a file: " + path);
       return;
     }
 
     std::string read_error;
-    const std::vector<uint8_t> bytes =
-        ReadObjectBytes(session_it->second.content.Get(), node->object_id_wide,
-                        &read_error);
+    EncodableMap details;
+    auto bytes = ReadObjectBytes(session.content.Get(), node->object_id_wide,
+                                 &read_error, &details);
+    if (!read_error.empty() && used_cache) {
+      files.erase(name);
+      const auto refreshed = ResolvePath(session, path);
+      if (refreshed && !refreshed->is_directory &&
+          refreshed->object_id_wide != node->object_id_wide) {
+        node = refreshed;
+        read_error.clear();
+        bytes = ReadObjectBytes(session.content.Get(), node->object_id_wide,
+                                &read_error, &details);
+      }
+    }
     if (!read_error.empty()) {
-      result->Error("read_failed", read_error);
+      result->Error("read_failed", read_error, EncodableValue(details));
       return;
     }
 
+    files.insert_or_assign(name, *node);
     result->Success(EncodableValue(bytes));
     return;
   }
