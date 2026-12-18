@@ -566,14 +566,12 @@ bool RunCommand(const std::vector<std::string> &args, std::string *error_out) {
   argv.push_back(nullptr);
 
   gint exit_status = 0;
-  gchar *std_out = nullptr;
-  gchar *std_err = nullptr;
+  g_autofree gchar *std_out = nullptr;
+  g_autofree gchar *std_err = nullptr;
   g_autoptr(GError) error = nullptr;
   const gboolean spawned =
       g_spawn_sync(nullptr, argv.data(), nullptr, G_SPAWN_SEARCH_PATH, nullptr,
                    nullptr, &std_out, &std_err, &exit_status, &error);
-  g_autofree gchar *scoped_out = std_out;
-  g_autofree gchar *scoped_err = std_err;
 
   if (!spawned) {
     if (error_out != nullptr) {
