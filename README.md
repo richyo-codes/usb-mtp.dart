@@ -1,21 +1,47 @@
 # usb_mtp_client
 
-Reusable Flutter plugin for USB MTP device discovery and file access.
+Discover USB MTP devices, browse folders, and read files from Flutter on
+Android, Linux, and Windows. The plugin uses Android USB host APIs, Linux
+GVFS, and Windows Portable Devices.
 
-Status:
-- API scaffolded
-- Linux native implementation present
-- Android MTP implementation present (`openDevice`, `listEntries`, `readBytes`, `closeSession`)
-- Windows MTP implementation present (`listDevices`, `openDevice`, `listEntries`, `readBytes`, `closeSession`)
-- `watchDevices` emits attach/detach/changed events using polling-diff today
-- Native OS event streams can be layered in later without changing app API
-- Linux MTP: detects existing GVFS mounts and can trigger `gio mount` via `openDevice`
-- `example/` app included for manual device discovery and file-browsing tests
+## Getting started
+
+Run `flutter pub add usb_mtp_client` in your Flutter app. Connect an MTP
+device with a data cable. For a phone, unlock it and select **File transfer**.
+On an Android host, grant USB access when prompted.
+
+This example lists the root entries of the first detected device and closes
+the session even if listing fails.
+
+```dart
+import 'package:usb_mtp_client/usb_mtp_client.dart';
+
+Future<List<UsbEntry>> listFirstDevice() async {
+  final devices = await UsbSync.listDevices();
+  if (devices.isEmpty) return [];
+
+  final session = await UsbSync.openDevice(deviceId: devices.first.id);
+  try {
+    return await UsbSync.listEntries(sessionId: session.sessionId);
+  } finally {
+    await UsbSync.closeSession(sessionId: session.sessionId);
+  }
+}
+```
+
+Pass an entry's `path` to `listEntries` for a folder or `readBytes` for a
+small file while the session is open. For large downloads, check
+`UsbSync.supportsFileCopy` before calling `UsbSync.copyFile`. Windows and
+Linux GVFS support progress and cancellation. Existing files are preserved
+unless you specify `overwrite: true`.
+
+Use `UsbFilter` to select devices by vendor ID, product ID, product name,
+or manufacturer. `UsbSync.watchDevices()` polls for device changes.
 
 Platform status:
 - Linux: implemented and tested most thoroughly with GNOME/GVFS; KDE KIO is not yet a direct backend
 - Android: implemented, basic compile/runtime validation only
-- Windows: implemented, compile/runtime validation still pending
+- Windows: verified with a physical MTP device
 - macOS: planned; see [macOS support plan](doc/macos-support.md)
 - Example app: implemented and used for manual UI testing
 
@@ -32,23 +58,7 @@ On Linux, another MTP client such as Dolphin/KIO must not already own the
 device. On macOS, `ptpcamerad` or Android File Transfer may similarly claim
 the device first.
 
-Designed usage:
-- app code can filter MTP devices by VID/PID, product name, or manufacturer
-- package stays vendor-agnostic across USB MTP devices
-
-Example app:
-- `cd example`
-- `flutter run -d windows`, `flutter run -d linux`, or `flutter run -d android`
-- refresh the MTP device list after connecting a phone in File transfer mode
-- open a device session and browse storage roots and directories
-- select a small file to verify `readBytes`; the app shows its byte count and full device path
-- use the save action on Windows or on Linux with the default GVFS backend to
-  stream a file to a new destination with progress and cancellation
-
-Windows verification:
-- enable File transfer on a connected Android device, then run `flutter run -d windows` from `example/`
-- refresh the device list, open the device, browse a storage root, and read a small file
-- Windows device interaction is still awaiting validation on physical hardware
+See the [example app](example/README.md) for device testing.
 
 Linux desktop support:
 - GNOME/GVFS mounts are detected and can be opened through `gio`
@@ -89,9 +99,9 @@ USB discovery before building release-mode example apps on native runners:
 | Windows x64 | Windows Server 2022 | `.zip` containing the runner, DLLs, and data |
 | Android | Ubuntu with Java 17 | Universal `.apk` |
 
-All jobs use the Flutter revision in
+Build and validation jobs use the Flutter revision in
 [the setup action](.github/actions/setup-flutter/action.yml), pinned to match
-the development SDK and the lockfile's Dart requirement. Update that revision
+the workspace lockfile. Update that revision
 and `pubspec.lock` together. Dependency installation enforces the lockfile.
 Analysis fails on warnings and errors; informational SDK deprecations are
 reported without failing the build.
@@ -116,9 +126,19 @@ and file-transfer checks remain manual.
 
 Before releasing, verify the Windows example on an MTP device. Check
 discovery, a large download, cancellation, and preservation of an existing
-destination. From a clean checkout of that revision, review
-`flutter pub publish --dry-run`. A package owner publishes the first version
-interactively with `flutter pub publish`.
+destination. Run **Publish Dart package** manually on GitHub to validate the
+revision and inspect the downloadable archive without publishing.
+
+For the first release, use a clean checkout of the tested revision with the
+[CI Flutter SDK](.github/actions/setup-flutter/action.yml). A package owner
+runs these commands from the repository root and reviews the file list
+before confirming the final command.
+
+```sh
+flutter pub get --enforce-lockfile
+flutter pub publish --dry-run
+flutter pub publish
+```
 
 For subsequent releases, create the GitHub Actions environment `pub.dev`
 and enable GitHub Actions publishing on the package's pub.dev Admin tab. Use
@@ -128,9 +148,7 @@ reviewers, approve publishing after the Windows checks pass.
 
 Update the root pubspec and changelog and push the matching `dart-vX.Y.Z`
 tag to GitHub. The workflow validates and archives the package before
-the publishing job receives OIDC access. A manual run validates the selected
-revision and produces a downloadable archive. App builds continue to use
-the separate `v*` tags.
+the publishing job receives OIDC access. App builds use separate `v*` tags.
 
 The workspace includes the optional `usb_mtp_client_mtp_rs` backend for local
 development. Publishing the core package installs only its own dependencies.

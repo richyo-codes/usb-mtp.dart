@@ -1,6 +1,10 @@
 name: usb_mtp_client
-description: Flutter plugin for USB MTP device discovery and file access.
+description: Discover USB MTP devices, browse folders, and read files in Flutter on Android, Linux, and Windows.
 version: 0.1.0
+topics:
+  - usb
+  - mtp
+  - file-transfer
 repository: https://github.com/richyo-codes/usb-mtp.dart
 
 environment:

@@ -1,17 +1,14 @@
-# usb_mtp_client_example
+# USB MTP device browser
 
-A new Flutter project.
+From the repository root, run `flutter pub get`, then `cd example`.
+Use `flutter devices` to find the host and `flutter run -d <device-id>`
+to start the browser. For Windows or Linux, use `windows` or `linux`.
 
-## Getting Started
-
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+1. Connect an MTP device and enable file transfer. On an Android host,
+   accept the USB permission prompt when opening the device.
+2. Refresh the list, open the device, and browse a storage root.
+3. Select a small file and verify the reported path and byte count.
+4. On Windows or Linux with GVFS, save a large file to a new destination.
+   Check progress and compare the downloaded file with the original.
+5. Cancel another transfer and verify that no partial file remains.
+   Try saving over a disposable existing file and verify it stays intact.
