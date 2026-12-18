@@ -1,6 +1,6 @@
 name: usb_mtp_client
 description: Discover USB MTP devices, browse folders, and read files in Flutter on Android, Linux, and Windows.
-version: 0.1.0
+version: 0.1.1
 topics:
   - usb
   - mtp

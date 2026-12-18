@@ -1,3 +1,8 @@
+## 0.1.1
+
+- Require C++17 for the Linux plugin so it builds in apps that default to C++14.
+- Fix Linux builds that treat unused subprocess cleanup variables as errors.
+
 ## 0.1.0
 
 - Initial release of the Flutter USB MTP plugin for Android, Linux, and Windows.
