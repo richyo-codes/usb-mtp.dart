@@ -11,3 +11,11 @@ generated_plugins.cmake
 GeneratedPluginRegistrant.swift
 /dist/
 /tools/
+*.log
+*.tar.gz
+local.properties
+*.jks
+*.keystore
+key.properties
+.env
+.env.*
