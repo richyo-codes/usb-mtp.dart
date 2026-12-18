@@ -1,0 +1,21 @@
+// Hosted runners share Maven Central rate limits. Include Flutter's Gradle
+// build, whose default plugin portal redirects Kotlin dependencies to Central.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+beforeSettings { settings ->
+    settings.pluginManagement.repositories {
+        maven { url = mirror }
+        google()
+        gradlePluginPortal()
+    }
+    settings.dependencyResolutionManagement.repositories.maven { url = mirror }
+}
+
+beforeProject { project ->
+    project.buildscript.repositories.maven { url = mirror }
+    // Flutter's included build forbids adding project repositories.
+    project.repositories.withType(MavenArtifactRepository).configureEach { repo ->
+        if (repo.url?.host == 'repo.maven.apache.org') {
+            repo.url = mirror
+        }
+    }
+}

@@ -47,6 +47,9 @@ jobs:
         working-directory: example
         run: flutter pub get --enforce-lockfile
 
+      - name: Configure Maven Central mirror for Gradle
+        run: install -Dm644 .github/ci-maven.init.gradle "$HOME/.gradle/init.d/mtp-maven.gradle"
+
       - name: Build Android example APK
         working-directory: example
         shell: bash
