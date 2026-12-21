@@ -39,7 +39,7 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
             }
             val device = parcelableUsbDevice(intent) ?: return
             val pending = pendingOpenResults.remove(device.deviceName) ?: return
-            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            val granted = usbManager.hasPermission(device)
             if (!granted) {
                 pending.forEach {
                     it.error(
@@ -179,7 +179,9 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
         } else {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
-        val intent = Intent(USB_PERMISSION_ACTION).setPackage(appContext.packageName)
+        val intent = Intent(USB_PERMISSION_ACTION)
+            .setPackage(appContext.packageName)
+            .putExtra(UsbManager.EXTRA_DEVICE, device)
         val pendingIntent = PendingIntent.getBroadcast(appContext, device.deviceId, intent, flags)
         try {
             usbManager.requestPermission(device, pendingIntent)
@@ -420,7 +422,7 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
 
         var current = ResolvedNode(
             storageId = root.storageId,
-            handle = 0,
+            handle = MTP_STORAGE_ROOT,
             path = root.path,
             name = root.label,
             isDirectory = true,
@@ -631,7 +633,13 @@ class UsbSyncPlugin : FlutterPlugin, MethodCallHandler {
 
         for (index in 0 until device.interfaceCount) {
             val usbInterface = device.getInterface(index)
-            if (usbInterface.interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE) {
+            if (isMtpInterface(
+                    usbInterface.interfaceClass,
+                    usbInterface.interfaceSubclass,
+                    usbInterface.interfaceProtocol,
+                    usbInterface.name,
+                )
+            ) {
                 transports.add("mtp")
             }
         }
